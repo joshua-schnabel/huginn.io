@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-11
+
 ### Changed
 
 - **A red advisory scan says what to do, not only what matched.** When `advisories.yml` fails, a new step writes the run's summary page: each advisory with its crate, version and the fix cargo-deny names, then the steps for that branch — on `dev` a ready `cargo update -p …` under the `fallback` resolver, so nothing rises above `rust-version`, and the gates to run before the PR; on `main` the pointer to fix `dev` first and cut a patch release. Advisories with no patched release are called out with the two ways forward, replacing the crate or a suppression under `deny.toml`'s rules. Like every change to this workflow it takes effect once released, because `schedule` runs the file from `main`.
@@ -237,7 +239,8 @@ Fixes the tail of the release path. huginn's own code is untouched — the image
 - Documentation: `README.md`, `docs/getting-started.md`, `docs/configuration.md`, `docs/influxdb.md`, `docs/security.md`, `docs/troubleshooting.md`
 - `CONTRIBUTING.md` with branching workflow, PR process, Conventional Commits, release process
 
-[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.1
 [1.1.0]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.0
 [1.0.0]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.0.0
 [0.3.0]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v0.3.0
