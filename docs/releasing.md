@@ -129,6 +129,16 @@ release.yml
 - `0.x` versions and any pre-release (`-rc.1`, `-beta`, …) are flagged as a
   **pre-release** on GitHub.
 - The dev housekeeping PR **auto-merges** once its checks pass.
+- **If `prepare-dev` fails, the release itself is complete** — only the
+  back-merge into `dev` is outstanding, and the job's error says whether it was
+  a conflict. Do it by hand, the same way: branch from `dev` with a `chore/`
+  prefix, `git merge origin/main` (resolve if needed), then
+  `git show origin/main:CHANGELOG.md > released.md` and
+  `bash scripts/reopen-changelog.sh <x.y.z> released.md` (a file, not `<(…)`:
+  the script reads it twice), delete `released.md`, repoint the compare links,
+  and open the PR. **Merge it with a merge commit**,
+  not a squash: the ancestry is the point. A failed run cannot be re-run after
+  30 days, which is how v1.1.0's back-merge came to be done this way.
 - The Release ships with proof of what was tested: `test-report.md`
   (per-suite results + coverage, built by `scripts/test-report.sh`) is attached
   as an asset, and the notes carry a compact test summary plus the image
