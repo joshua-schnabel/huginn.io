@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-11
+
+### Changed
+
+- **A red advisory scan says what to do, not only what matched.** When `advisories.yml` fails, a new step writes the run's summary page: each advisory with its crate, version and the fix cargo-deny names, then the steps for that branch — on `dev` a ready `cargo update -p …` under the `fallback` resolver, so nothing rises above `rust-version`, and the gates to run before the PR; on `main` the pointer to fix `dev` first and cut a patch release. Advisories with no patched release are called out with the two ways forward, replacing the crate or a suppression under `deny.toml`'s rules. Like every change to this workflow it takes effect once released, because `schedule` runs the file from `main`.
+
+### Fixed
+
+- **The release housekeeping no longer files `dev`'s new entries under the version that did not ship them.** `prepare-dev` merges `main` back into `dev`, and the release has renamed `dev`'s `## [Unreleased]` to `## [x.y.z]` by then — so git attaches anything merged into `dev` during the release to the released section, without a conflict. The job then only added an empty `## [Unreleased]` on top. After v1.1.0 that put #137's entry under 1.1.0; it was caught by hand. A new `scripts/reopen-changelog.sh` makes the section main's, verbatim, and moves every line `dev` has beyond it under a fresh `## [Unreleased]`, by content rather than position — verified to reproduce the hand-made fix for v1.1.0 byte for byte. The same job now test-signs straight after importing the key, in `release-dispatch.yml` too, so a missing or wrong `GPG_PASSPHRASE` fails there with a message that names it — after v1.1.0 it failed inside the merge and was reported as a merge conflict. A failed merge now says whether it was a conflict, and in which files. `docs/releasing.md` has the by-hand path for when the job fails anyway.
+
+### Security
+
+- **Four RustSec vulnerabilities cleared, `chrono` suppressed, and the clippy deprecation that had blocked every pull request since November handled.** `url` (RUSTSEC-2026-0592) and `serde_json` (RUSTSEC-2026-0649, -0650, -0659) moved to their fixed releases with a lockfile-only `cargo update`, resolved with the `fallback` resolver so nothing rose above `rust-version` — a plain update would have lifted `uuid` to a release that needs a newer Rust than the floor, verified with `cargo +<floor> check`. The same update brought a `rustls` that deprecates `ring::default_provider()` for lacking post-quantum key exchange, without offering a non-deprecated way to build a *ring* provider; under `-D warnings` that failed Format & Lint on every pull request, the Dependabot ones included. The TLS probe now names the provider in one function, behind an `#[expect(deprecated)]` with the reason: reqwest calls the same function for the InfluxDB writer, so *ring* stays in the binary either way, and moving only the probe to aws-lc-rs would add a second crypto backend. `chrono` is declared unmaintained (RUSTSEC-2026-0543) with no vulnerability known and no patched release; it parses no external input in huginn, and `deny.toml` suppresses it until 2027-03-31 with that argument. The libssl3 suppression (CVE-2026-84782) lapsed on 2026-11-30 with distroless still not rebuilt — the pinned base digest was still `latest` on 2026-12-11 — so it is extended to 2027-01-31 on the unchanged measurement. The same unrebuilt base now also carries a HIGH in glibc (CVE-2026-136270, fixed in Debian), suppressed to the same date: unlike libssl3 the library is loaded, but the flaw needs AT_SECURE — a setuid or capability-gaining exec — and huginn starts as `nonroot` under `no-new-privileges` with every capability dropped, and spawns no process. `docs/roadmap.md` tracks the way off `chrono` and off *ring*.
+
 ## [1.1.0] - 2026-10-30
 
 ### Added
@@ -223,7 +237,8 @@ Fixes the tail of the release path. huginn's own code is untouched — the image
 - Documentation: `README.md`, `docs/getting-started.md`, `docs/configuration.md`, `docs/influxdb.md`, `docs/security.md`, `docs/troubleshooting.md`
 - `CONTRIBUTING.md` with branching workflow, PR process, Conventional Commits, release process
 
-[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.1
 [1.1.0]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.0
 [1.0.0]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.0.0
 [0.3.0]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v0.3.0

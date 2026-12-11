@@ -463,7 +463,7 @@ in the secrets table below.
 | `DOCKERHUB_TOKEN` | `registry` **and** `release` | pushing the image | `push` fails with a message naming it; nothing is published |
 | `RELEASE_PAT` | `release` | the release tag push, the release-dispatch PR, the housekeeping PR | **`release.yml` never runs** — see above, and **silently**: every use falls back to `GITHUB_TOKEN`, so the tag is still pushed and nothing fails. The PRs are not opened at all, because GitHub Actions may not create pull requests here |
 | `GPG_PRIVATE_KEY` | `release` | signing the commits `release.yml` and `release-dispatch.yml` create | those jobs fail with a message naming the secret. Without it the commits are unsigned, and both branch rulesets carry `required_signatures` — the pull request opens, every check goes green, and the merge button stays blocked with nothing failing |
-| `GPG_PASSPHRASE` | `release` | only if the signing key has one | gpg cannot use the key |
+| `GPG_PASSPHRASE` | `release` | only if the signing key has one | the signing test right after the key import fails with a message naming it — before anything is merged or pushed |
 
 **The `registry` and `release` environments** (Settings → Environments). No
 required reviewers on either — each release is already a deliberate act, and a

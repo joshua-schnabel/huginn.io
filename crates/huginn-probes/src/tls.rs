@@ -185,12 +185,29 @@ impl rustls::client::danger::ServerCertVerifier for ReadOnlyCertVerifier {
     }
 }
 
+/// The *ring* crypto provider, the one place it is named.
+///
+/// rustls deprecated `ring::default_provider()` for lacking post-quantum key
+/// exchange and offers no non-deprecated way to build a *ring* provider; the
+/// alternative is aws-lc-rs. reqwest calls the same function for the InfluxDB
+/// writer, so *ring* stays in the binary either way, and switching only here
+/// would add a second crypto backend (see the rustls entry in `Cargo.toml`).
+/// The probe reads a public certificate and sends nothing confidential, so
+/// post-quantum key exchange protects nothing on this path.
+#[expect(
+    deprecated,
+    reason = "no non-deprecated ring provider exists; reqwest keeps ring in the tree regardless"
+)]
+fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// The rustls configuration used for every TLS probe.
 ///
 /// Built once and shared: it holds no per-target state, and constructing it per
 /// tick would redo the provider setup on every probe interval.
 fn build_tls_config() -> Result<Arc<rustls::ClientConfig>, rustls::Error> {
-    let provider = rustls::crypto::ring::default_provider();
+    let provider = ring_provider();
     let supported = provider.signature_verification_algorithms;
 
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
@@ -417,14 +434,12 @@ mod tests {
             rustls::pki_types::PrivatePkcs8KeyDer::from(RAW_TLS_KEY_PK8),
         );
 
-        let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .expect("protocol versions")
-        .with_no_client_auth()
-        .with_single_cert(certs, key)
-        .expect("server config");
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(ring_provider()))
+            .with_safe_default_protocol_versions()
+            .expect("protocol versions")
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .expect("server config");
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

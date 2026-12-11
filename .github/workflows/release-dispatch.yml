@@ -120,6 +120,16 @@ jobs:
           git config user.email "$EMAIL"
           git config user.signingkey "$KEYID"
           git config commit.gpgsign true
+          # Sign once now, before anything depends on it. A key with a
+          # passphrase and no GPG_PASSPHRASE imports cleanly and fails only at
+          # the first commit, as "Inappropriate ioctl for device" — after
+          # v1.1.0 that surfaced inside the merge below and was reported as a
+          # conflict. Through the same program git will use, so the wrapper is
+          # what gets tested.
+          if ! printf 'signing test\n' | "$(git config --get gpg.program || echo gpg)" --batch --local-user "$KEYID" --clearsign > /dev/null; then
+            echo "::error::the signing key imported but cannot sign. If it has a passphrase, GPG_PASSPHRASE must be set in the 'release' environment, and must be the right one — see docs/ci-cd.md."
+            exit 1
+          fi
 
       - name: Compute version, stamp changelog, open release PR
         env:

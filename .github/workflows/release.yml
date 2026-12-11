@@ -107,7 +107,7 @@ jobs:
           ref: ${{ needs.resolve.outputs.tag }}
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
           components: llvm-tools-preview
@@ -476,6 +476,16 @@ jobs:
           git config user.email "$EMAIL"
           git config user.signingkey "$KEYID"
           git config commit.gpgsign true
+          # Sign once now, before anything depends on it. A key with a
+          # passphrase and no GPG_PASSPHRASE imports cleanly and fails only at
+          # the first commit, as "Inappropriate ioctl for device" — after
+          # v1.1.0 that surfaced inside the merge below and was reported as a
+          # conflict. Through the same program git will use, so the wrapper is
+          # what gets tested.
+          if ! printf 'signing test\n' | "$(git config --get gpg.program || echo gpg)" --batch --local-user "$KEYID" --clearsign > /dev/null; then
+            echo "::error::the signing key imported but cannot sign. If it has a passphrase, GPG_PASSPHRASE must be set in the 'release' environment, and must be the right one — see docs/ci-cd.md."
+            exit 1
+          fi
 
       - name: Open housekeeping PR into dev
         env:
@@ -507,25 +517,35 @@ jobs:
           # and says what to do. The release itself is complete by this point;
           # only the back-merge is outstanding.
           if ! git merge --no-ff --no-edit origin/main; then
+            # Only unmerged paths make it a conflict. Anything else — the
+            # merge commit failing to sign, say — is a different problem with
+            # a different fix, and calling it a conflict sends whoever reads
+            # it looking for changes that are not there.
+            CONFLICTS="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
             git merge --abort || true
-            echo "::error::merging main into dev conflicts — dev moved during the release. Do it by hand: git switch dev && git merge origin/main, resolve, then open the housekeeping PR. The release itself is complete."
+            if [ -n "$CONFLICTS" ]; then
+              echo "::error::merging main into dev conflicts in: ${CONFLICTS}— dev moved during the release. Do it by hand: branch from dev, git merge origin/main, resolve, run scripts/reopen-changelog.sh, then open the housekeeping PR with a merge commit. The release itself is complete."
+            else
+              echo "::error::merging main into dev failed without a conflict — read the git output above. The release itself is complete; only the back-merge is outstanding."
+            fi
             exit 1
           fi
 
           # 1) Ensure dev ends with a released ## [X.Y.Z] section and a fresh
           #    ## [Unreleased] on top. Reconciles both release paths:
-          #    - manual PR flow: dev already carries ## [X.Y.Z] → just reopen a
-          #      fresh ## [Unreleased] above it.
+          #    - manual PR flow: dev now carries ## [X.Y.Z] → make that section
+          #      main's, verbatim, and move whatever dev added during the
+          #      release up into a fresh ## [Unreleased]. Not just a new heading
+          #      on top: the merge renames dev's ## [Unreleased] to the release
+          #      heading without a conflict, so entries merged while the release
+          #      was in flight end up inside the released section. The script
+          #      says why at length.
           #    - dispatch flow (release-dispatch.yml only touched the release
           #      branch): dev still holds the entries under ## [Unreleased] →
           #      stamp that as ## [X.Y.Z] and open a fresh ## [Unreleased].
           if grep -q "^## \[${V}\]" CHANGELOG.md; then
-            if ! grep -q '^## \[Unreleased\]' CHANGELOG.md; then
-              awk 'BEGIN{done=0}
-                   done==0 && substr($0,1,4)=="## [" { print "## [Unreleased]"; print ""; done=1 }
-                   { print }' CHANGELOG.md > CHANGELOG.new
-              mv CHANGELOG.new CHANGELOG.md
-            fi
+            git show origin/main:CHANGELOG.md > "$RUNNER_TEMP/released-CHANGELOG.md"
+            bash scripts/reopen-changelog.sh "$V" "$RUNNER_TEMP/released-CHANGELOG.md" CHANGELOG.md
           else
             awk -v head="## [${V}] - ${DATE}" 'BEGIN{done=0}
                  done==0 && $0=="## [Unreleased]" { print "## [Unreleased]"; print ""; print head; done=1; next }
