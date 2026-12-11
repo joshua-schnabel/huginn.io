@@ -363,10 +363,13 @@ via `workflow_dispatch` with an existing tag.
    test summary if there is one. `0.x` and any `-prerelease` are flagged
    pre-release. Then generates an SBOM from the **published** tag and attaches
    it. Idempotent throughout.
-4. **`prepare-dev`** — opens an **auto-merging PR into `dev`** that reopens a
-   fresh `## [Unreleased]`, repoints the compare links, and bumps the workspace
-   version through `scripts/set-workspace-version.sh`. It pushes only to a
-   `release/*` branch, which `auto-pr.yml` ignores.
+4. **`prepare-dev`** — merges `main` back into `dev` and opens an
+   **auto-merging PR into `dev`** (merge commit, for the ancestry) that reopens
+   a fresh `## [Unreleased]` through `scripts/reopen-changelog.sh`, repoints the
+   compare links, and bumps the workspace version through
+   `scripts/set-workspace-version.sh`. It test-signs right after importing the
+   key, so a missing or wrong `GPG_PASSPHRASE` fails there with a message naming
+   it. It pushes only to a `release/*` branch, which `auto-pr.yml` ignores.
 
 **Gotchas**
 
@@ -379,6 +382,13 @@ via `workflow_dispatch` with an existing tag.
   opened but auto-merge hangs.
 - The version bump writes `Cargo.toml` **and** `Cargo.lock`. Bumping only the
   manifest makes every `--locked` job fail before a test runs.
+- **A clean merge of `main` is not a correct changelog.** The release renames
+  `dev`'s `## [Unreleased]` to `## [x.y.z]`, and git attaches anything merged
+  into `dev` during the release to the renamed heading — no conflict, wrong
+  section. `reopen-changelog.sh` therefore copies main's section verbatim and
+  moves every line `dev` has beyond it into the new `## [Unreleased]`.
+- A failed merge says whether it was a conflict, and in which files. Before,
+  every failure read as one — after v1.1.0 a signing failure did.
 
 ## `release-dispatch.yml` — one-click release, owner-only
 
