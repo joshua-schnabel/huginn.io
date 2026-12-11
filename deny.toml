@@ -44,6 +44,18 @@ ignore = [
     # rely on is this parser's), so it is a decision of its own rather than part
     # of a lockfile bump.
     { id = "RUSTSEC-2024-0449", reason = "expires 2027-01-31 — unmaintained, not vulnerable; reached only by the operator's own config file at startup (see deny.toml for the full argument)" },
+    # `chrono` is declared unmaintained, with no vulnerability known and no
+    # patched version (advisory dated 2026-09-14). Reachability: huginn never
+    # hands chrono anything to parse. Non-test code reads the clock
+    # (`Utc::now`, `Local::now`), formats the console timestamp, serialises
+    # `ProbeResult::timestamp`, and subtracts two Unix timestamps in
+    # `cert_expiry_days` — the remote certificate's `notAfter` is parsed by
+    # x509-parser, never by chrono. `ProbeResult` is deserialised only in a
+    # test. The way off is `time`, already in the tree under x509-parser, but
+    # the switch changes how `timestamp` serialises in the JSON output and how
+    # the console reads the local offset, so it is its own change — tracked in
+    # docs/roadmap.md.
+    { id = "RUSTSEC-2026-0543", reason = "expires 2027-03-31 — unmaintained, not vulnerable; chrono parses no external input in huginn, it only reads the clock and formats (see deny.toml for the full argument)" },
 ]
 
 # ── Licenses ─────────────────────────────────────────────────────────────────
