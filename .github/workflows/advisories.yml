@@ -58,3 +58,77 @@ jobs:
         run: cargo install cargo-deny --locked
       - name: cargo deny check advisories
         run: cargo deny check advisories
+      # A red run used to say only *what* matched. This turns it into the steps
+      # to take, on the run's summary page, so the morning a run fails does not
+      # start with rereading deny.toml and releasing.md.
+      #
+      # The JSON run repeats the check rather than replacing the step above,
+      # which keeps the human-readable log as it was; the advisory database is
+      # already fetched, so it costs seconds. Advisory titles are third-party
+      # text: they go into the summary file only, never to stdout, where a line
+      # starting with `::` would be read as a workflow command.
+      - name: What to do
+        if: failure()
+        env:
+          REF: ${{ matrix.ref }}
+        run: |
+          cargo deny --format json check advisories 2> "$RUNNER_TEMP/deny.json" >/dev/null || true
+          jq -c 'select(.type == "diagnostic" and .fields.severity == "error" and .fields.advisory != null)
+                 | .fields as $f
+                 | { id: $f.advisory.id,
+                     crate: $f.graphs[0].Krate.name,
+                     version: $f.graphs[0].Krate.version,
+                     kind: $f.code,
+                     title: ($f.advisory.title | gsub("[|\r\n]"; " ")),
+                     fix: ([$f.notes[] | select(startswith("Solution: ")) | ltrimstr("Solution: ")][0] // "unknown") }' \
+            "$RUNNER_TEMP/deny.json" > "$RUNNER_TEMP/findings.jsonl"
+          if [ ! -s "$RUNNER_TEMP/findings.jsonl" ]; then
+            echo "::error title=Advisories · ${REF}::the check failed but reported no advisory — read the log of the step above"
+            exit 0
+          fi
+          COUNT=$(wc -l < "$RUNNER_TEMP/findings.jsonl")
+          FLOOR=$(sed -n 's/^rust-version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)
+          # Crates with an upgrade path, deduplicated: one `-p` per crate.
+          UPDATABLE=$(jq -r 'select(.fix | startswith("Upgrade")) | .crate' "$RUNNER_TEMP/findings.jsonl" | sort -u | sed 's/^/-p /' | tr '\n' ' ')
+          STUCK=$(jq -r 'select(.fix | startswith("Upgrade") | not) | .crate' "$RUNNER_TEMP/findings.jsonl" | sort -u | tr '\n' ' ')
+          {
+            echo "## ${COUNT} RustSec advisor$([ "$COUNT" -eq 1 ] && echo y || echo ies) against \`${REF}\`"
+            echo
+            echo "| Advisory | Crate | Kind | Title | Fix |"
+            echo "|---|---|---|---|---|"
+            jq -r '"| [\(.id)](https://rustsec.org/advisories/\(.id)) | `\(.crate)` \(.version) | \(.kind) | \(.title) | \(.fix) |"' "$RUNNER_TEMP/findings.jsonl"
+            echo
+            echo "### What to do"
+            echo
+            if [ "$REF" = "main" ]; then
+              echo "\`main\` is what the **published image** was built from, so users are running these versions."
+              echo
+              echo "1. Fix on \`dev\` first, if today's \`dev\` job is red too — the steps are in its summary. If \`dev\` is green, the fix is already there."
+              echo "2. Cut a patch release from \`dev\`: [\`docs/releasing.md\`](https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/releasing.md). Never a PR straight into \`main\`."
+            else
+              echo "\`dev\` is what the next release ships. Fix it before releasing:"
+              echo
+              echo '```bash'
+              echo "git fetch origin && git switch -c fix/advisories-$(date +%F) origin/dev"
+              if [ -n "$UPDATABLE" ]; then
+                echo "# fallback: never lift a crate above rust-version (${FLOOR}) — see AGENTS.md §6"
+                echo "CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo update ${UPDATABLE% }"
+              fi
+              echo "cargo deny check"
+              echo "cargo +${FLOOR} check --workspace --all-targets --locked"
+              echo "cargo clippy --workspace --all-targets --all-features -- -D warnings   # updates bring deprecations"
+              echo "cargo test --workspace --locked"
+              echo '```'
+              echo
+              echo "Then open the PR into \`dev\`, and once it is merged, check whether \`main\` needs a patch release."
+            fi
+            if [ -n "$STUCK" ]; then
+              echo
+              echo "**No patched release for:** \`${STUCK% }\`. \`cargo update\` cannot clear these. Either replace the crate, or suppress the advisory in \`deny.toml\` — with a reachability argument and an \`expires\` date, under the rules at the top of that file."
+            fi
+            if [ "$REF" != "main" ] && [ -n "$UPDATABLE" ]; then
+              echo
+              echo "If \`cargo update\` leaves a crate where it was, the fixed release needs a newer Rust than the floor: hold it back and suppress with an expiry, or raise \`rust-version\` in a minor release."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error title=Advisories · ${REF}::${COUNT} RustSec advisories — the run summary says what to do"

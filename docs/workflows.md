@@ -188,6 +188,16 @@ other PR, on a lockfile it had not caused.
 Only advisories. Licences, bans and sources move only when the lockfile does,
 and `ci.yml` checks them at that moment.
 
+**A red job says what to do.** A `What to do` step runs only on failure, repeats
+the check as JSON and writes the run's summary page: a table of every advisory
+with its crate, version and cargo-deny's own fix line, then the steps for that
+branch. For `dev` that is a ready `cargo update -p …` under the `fallback`
+resolver plus the gates to run before the PR, and a note on any crate with no
+patched release — replace it, or suppress it under the rules in `deny.toml`.
+For `main` it is "fix on `dev` if that is red too, then cut a patch release".
+Advisory titles are third-party text, so they reach the summary file only,
+never the log, where a line starting with `::` would be a workflow command.
+
 **Gotchas**
 
 - `schedule` always runs the workflow file from the **default branch**, `main`.
