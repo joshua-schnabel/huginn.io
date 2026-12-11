@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.2] - 2026-12-11
+
+### Changed
+
+- **The committed `.claude/settings.json` no longer pre-approves `git fetch` or `git branch`.** The file is meant to approve only what cannot change anything — gates, inspection, read-only `git`/`gh` queries — and these two broke that as prefix rules: `git fetch --upload-pack=<cmd>` runs an arbitrary command, and `git branch -D` deletes a branch. Both now go through the normal permission check. Prefix rules match strings, not flags, so a subcommand that is read-only in its common form is not a reason to approve every form of it.
+
+### Security
+
+- **The release tag is pushed by a GitHub App, so a tag ruleset can tell it apart from a hand-pushed one.** A tag push runs `release.yml` from the tagged commit, and its "the tag must be on main" check lives in that same file — so anyone able to push a `v*` tag could reach the `release` environment, with `RELEASE_PAT` and the signing key, through a workflow of their own. Closing that needs a ruleset that lets one identity alone create `v*` tags, and the pipeline pushed its tag with `RELEASE_PAT`, which acts as the maintainer. The push now lives in a new `ci.yml` job, `tag`, after `publish`: it runs only on `main`, takes the release app's key from a new `release-tag` environment that admits only `main`, mints a one-hour token with `contents: write` alone, and has nothing but `actions/checkout` run between the token and the push. An app token starts `release.yml` just as the PAT did; GitHub's recursion guard covers `GITHUB_TOKEN` only. There is no fallback any more: without the app the job fails, where `RELEASE_PAT || GITHUB_TOKEN` used to push a tag that silently started nothing. `publish` needs neither `RELEASE_PAT` nor repository write now and uses `registry` on both branches, so the Docker Hub token's second copy in `release` has no user left. The ruleset itself is a repository setting and follows once a release has gone through with the app; `docs/ci-cd.md` describes both.
+
 ## [1.1.1] - 2026-12-11
 
 ### Changed
@@ -237,7 +247,8 @@ Fixes the tail of the release path. huginn's own code is untouched — the image
 - Documentation: `README.md`, `docs/getting-started.md`, `docs/configuration.md`, `docs/influxdb.md`, `docs/security.md`, `docs/troubleshooting.md`
 - `CONTRIBUTING.md` with branching workflow, PR process, Conventional Commits, release process
 
-[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.2
 [1.1.1]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.1
 [1.1.0]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.0
 [1.0.0]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.0.0

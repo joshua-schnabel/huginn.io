@@ -24,8 +24,6 @@
       "Bash(git diff:*)",
       "Bash(git log:*)",
       "Bash(git show:*)",
-      "Bash(git branch:*)",
-      "Bash(git fetch:*)",
       "Bash(git ls-files:*)",
       "Bash(git ls-remote:*)",
       "Bash(git merge-base:*)",

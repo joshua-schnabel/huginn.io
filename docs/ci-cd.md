@@ -50,7 +50,9 @@ release PR would silently revert it.
                                         ▼
              push (per arch) → skopeo by digest → digest artefact
                                         ▼
-             publish → manifest, ghcr mirror, staging cleanup, git tag
+             publish → manifest, ghcr mirror, staging cleanup
+                                        ▼
+             tag → annotated git tag, pushed as the release app (main only)
                                         ▼
                               release.yml (Release + SBOM + housekeeping PR)
 ```
@@ -140,7 +142,7 @@ Two shapes are worth knowing when editing a workflow here.
 **No job runs `cargo` with a write token.** `actions/checkout` persists its token
 into `.git/config`, and `cargo` compiles and executes `build.rs` and proc-macros
 from every dependency in the tree. Every checkout therefore sets
-`persist-credentials: false` except the three that push — `ci.yml`'s `publish`,
+`persist-credentials: false` except the three that push — `ci.yml`'s `tag`,
 `release.yml`'s `prepare-dev` and `release-dispatch.yml` — none of which runs
 cargo. `release.yml` is split into `test-report` (`contents: read`, runs cargo,
 uploads an artefact) and `github-release` (`contents: write`, downloads it) for
@@ -151,11 +153,12 @@ runs no cargo and still ran four third-party actions — `download-artifact`,
 `metadata-action`, `setup-buildx-action`, `login-action` — after a credentialed
 checkout, each with `.git/config` in reach, while a comment in the file asserted
 that nothing between the checkout and the push executed third-party code. That
-was F-11 of the 2026-08-12 pass. It now checks out twice: credential-free at the
-top for the changelog read and the remote tag check, and again with the token
-immediately before the push. **When a job needs a write token, take it as late
-as it is needed** — an action is somebody else's code just as much as a
-`build.rs` is, and it is easier to add without noticing.
+was F-11 of the 2026-08-12 pass. `publish` now checks out once, credential-free,
+and the push lives in the separate `tag` job, where the app token is minted
+first and only `actions/checkout` runs between it and the push. **When a job
+needs a write token, take it as late as it is needed** — an action is somebody
+else's code just as much as a `build.rs` is, and it is easier to add without
+noticing.
 
 **Credentials go through stdin or a file, never argv.** `/proc/<pid>/cmdline` is
 readable by every process on the runner. `skopeo login --password-stdin` with
@@ -164,9 +167,11 @@ readable by every process on the runner. `skopeo login --password-stdin` with
 `-H "Authorization: …"`.
 
 **Permissions are least-privilege per job.** The default is `contents: read`.
-`publish` needs `contents: write` for the tag and `packages: write` for the ghcr
-mirror; the Trivy and Semgrep jobs need `security-events: write` for the SARIF
-upload, and in `security.yml` that permission is scoped to the Semgrep job alone
+`publish` needs `packages: write` for the ghcr mirror and nothing beyond read on
+the repository; `tag` holds `contents: read` and writes with the release app's
+token, which is minted with `contents: write` alone; the Trivy and Semgrep jobs
+need `security-events: write` for the SARIF upload, and in `security.yml` that
+permission is scoped to the Semgrep job alone
 — ShellCheck and actionlint only read the tree.
 
 ### Where the secrets live
@@ -181,14 +186,17 @@ secrets only to a job running on a ref its deployment rule admits.
 
 | Environment | Secrets | Admits | Jobs |
 |---|---|---|---|
-| `registry` | `DOCKERHUB_TOKEN` | `dev`, `main` | `ci.yml` `push`; `publish` on `dev` |
-| `release` | `DOCKERHUB_TOKEN`, `RELEASE_PAT`, `GPG_PRIVATE_KEY`, `GPG_PASSPHRASE` | `main`, tags `v*.*.*` | `ci.yml` `publish` on `main`; `release-dispatch.yml`; `release.yml` `prepare-dev` |
+| `registry` | `DOCKERHUB_TOKEN` | `dev`, `main` | `ci.yml` `push` and `publish` |
+| `release-tag` | `RELEASE_APP_PRIVATE_KEY` | `main` | `ci.yml` `tag` |
+| `release` | `RELEASE_PAT`, `GPG_PRIVATE_KEY`, `GPG_PASSPHRASE` | `main`, tags `v*.*.*` | `release-dispatch.yml`; `release.yml` `prepare-dev` |
 | `maintenance` | `MAINTENANCE_APP_PRIVATE_KEY` | `main` | `lockfile-maintenance.yml` |
 
-`DOCKERHUB_TOKEN` is stored twice on purpose. `publish` needs it on both branches
-but `RELEASE_PAT` only on `main`, and a job takes one environment — so it picks
-`release` or `registry` by ref, which keeps `RELEASE_PAT` out of every `dev` run.
-Rotating the Docker Hub token is therefore **two updates**.
+Each job takes one environment, so each environment holds what its jobs need and
+nothing more. The tag push has an environment to itself because it is the one
+step a tag ruleset has to tell apart from everything else: `release-tag` admits
+only `main`, so only a run on `main` can mint the release app's token. Until the
+tag push moved there, `publish` picked `release` or `registry` by ref, and the
+Docker Hub token was stored in both; it now lives in `registry` alone.
 
 What this does and does not protect against:
 
@@ -199,13 +207,16 @@ What this does and does not protect against:
 - **A push credential alone no longer reaches the registry token.** `dev` and
   `main` are ruleset-protected, so getting code into a run that holds
   `DOCKERHUB_TOKEN` means getting a change merged through the gates.
-- **The tag rule is the gap that remains for `release`.** A tag push runs
+- **The tag rule is what keeps `release` closed.** A tag push runs
   `release.yml` from the *tagged commit*, and `github-release`'s "the tag must be
-  on main" check lives in that same file. Anyone able to push a tag can push one
-  on a commit carrying an edited `release.yml`. Closing that needs a tag ruleset
-  that lets only a dedicated identity create `v*` tags — and since the tag is
-  pushed with `RELEASE_PAT`, which acts as the maintainer, that identity would
-  first have to become an app rather than the maintainer's own token. Not done.
+  on main" check lives in that same file — so anyone able to push a tag could
+  push one on a commit carrying an edited `release.yml`. The pipeline's tag is
+  pushed by the release app, not with `RELEASE_PAT`, which acts as the
+  maintainer; that makes it an identity a tag ruleset can single out. The gap is
+  closed once a ruleset on `refs/tags/v*` restricts creation to that app — the
+  setup is under the `release-tag` environment in
+  [Repository settings](#repository-settings--maintainer-by-hand); until then it
+  is open exactly as before.
 - **A merged pull request runs with what its branch is allowed.** Changes under
   `.github/` are the ones that reach the jobs holding secrets; read them as such.
 - **Nothing in the repository defends against a stolen admin credential**, which
@@ -275,15 +286,22 @@ The full runbook, both paths, is [`releasing.md`](releasing.md). The shape:
 
 **Never hand-push a `v*` tag.** The pipeline creates them after every gate.
 
-### Why the tag is pushed with `RELEASE_PAT`
+### Why the tag is pushed by an app
 
 GitHub does not start a workflow from an event that `GITHUB_TOKEN` created — the
 recursion guard. A tag pushed with the built-in token fires nothing, so
 `release.yml` never runs: the image, the mirror and the tag ship, and the
 Release, the SBOM, the test report and the housekeeping PR do not. muninn.io hit
-exactly this at its v0.1.0. The tag push uses `RELEASE_PAT` where available and
-falls back to `GITHUB_TOKEN`, which still creates the tag — you then finish the
-release by hand.
+exactly this at its v0.1.0. The guard covers `GITHUB_TOKEN` only, so the `tag`
+job pushes with a one-hour token of the release app, which does start
+`release.yml`. It used to push with `RELEASE_PAT`, which works just as well for
+that but acts as the maintainer, and no tag ruleset can then tell the pipeline's
+tag from a hand-pushed one.
+
+There is no fallback to `GITHUB_TOKEN` any more: without the app, `tag` fails
+where it used to push a tag that silently started nothing. The image is out by
+then either way — rerun the job once the app is in place, or finish the release
+by hand (below).
 
 ### Driving `release.yml` by hand
 
@@ -460,18 +478,22 @@ in the secrets table below.
 
 | Name | Environment | Needed for | Consequence if absent |
 |---|---|---|---|
-| `DOCKERHUB_TOKEN` | `registry` **and** `release` | pushing the image | `push` fails with a message naming it; nothing is published |
-| `RELEASE_PAT` | `release` | the release tag push, the release-dispatch PR, the housekeeping PR | **`release.yml` never runs** — see above, and **silently**: every use falls back to `GITHUB_TOKEN`, so the tag is still pushed and nothing fails. The PRs are not opened at all, because GitHub Actions may not create pull requests here |
+| `DOCKERHUB_TOKEN` | `registry` | pushing the image | `push` fails with a message naming it; nothing is published |
+| `RELEASE_APP_PRIVATE_KEY` | `release-tag` | the release tag push | `tag` fails at the token step; the image is already published, the tag and with it `release.yml` are not. Set up as described under the `release-tag` environment below |
+| `RELEASE_PAT` | `release` | the release-dispatch PR, the housekeeping PR | **silently**: every use falls back to `GITHUB_TOKEN`, and the PRs are not opened at all, because GitHub Actions may not create pull requests here |
 | `GPG_PRIVATE_KEY` | `release` | signing the commits `release.yml` and `release-dispatch.yml` create | those jobs fail with a message naming the secret. Without it the commits are unsigned, and both branch rulesets carry `required_signatures` — the pull request opens, every check goes green, and the merge button stays blocked with nothing failing |
 | `GPG_PASSPHRASE` | `release` | only if the signing key has one | the signing test right after the key import fails with a message naming it — before anything is merged or pushed |
 
-**The `registry` and `release` environments** (Settings → Environments). No
-required reviewers on either — each release is already a deliberate act, and a
-review click on every `dev` push would be switched off within a week.
+**The `registry`, `release` and `release-tag` environments** (Settings →
+Environments). No required reviewers on any of them — each release is already a
+deliberate act, and a review click on every `dev` push would be switched off
+within a week.
 
 - `registry`: deployment branches **`dev`** and **`main`**.
 - `release`: deployment branch **`main`**, plus a **tag** rule `v*.*.*` —
   `release.yml` runs on the tag push, whose ref is the tag, not a branch.
+- `release-tag`: deployment branch **`main`** only — `tag` runs only on a push
+  to `main`. Details below.
 
 Moving a secret from repository level into an environment, without a gap:
 create the environment and set the secret there first, check it arrived —
@@ -506,6 +528,30 @@ which a `GITHUB_TOKEN`-created PR does not, and both an app token and a PAT can.
 The app token is scoped to one repository and two permissions and expires in an
 hour; the PAT acts as you.
 
+**The `release-tag` environment** (Settings → Environments), for `ci.yml`'s
+`tag` job. Deployment-branch rule **`main` only**, no required
+reviewers — the merge into `main` is the deliberate act.
+
+| Kind | Name | Value |
+|---|---|---|
+| variable | `RELEASE_APP_CLIENT_ID` | the release app's **Client ID** (not the numeric App ID) |
+| secret | `RELEASE_APP_PRIVATE_KEY` | the whole `.pem`, `BEGIN` and `END` lines included |
+
+**The release app** is a GitHub App of its own, not the maintenance app: the
+tag ruleset is meant to admit exactly one identity, and the maintenance app's
+key sits in a different environment for a different job. Owned by your account,
+installed on **this repository only**, repository permission **Contents: write**
+and nothing else — not *Workflows*, not *Pull requests*. Webhook **inactive**.
+The job mints its token with `permission-contents: write` alone, so the token
+stays that narrow even if the installation grows.
+
+**Then the tag ruleset** (Settings → Rules → Rulesets → New tag ruleset), once a
+release has gone through with the app: target `v*`, restrict **creations**,
+**updates** and **deletions**, and put only the release app on the bypass list.
+That is the step that closes the gap described under
+[Where the secrets live](#where-the-secrets-live). Waiting for one release first
+means the app has proved it can push the tag before anything else is locked out.
+
 **The signing key.** Generate one **for CI**, not a copy of a personal key: if it
 leaks, revoking a dedicated key costs nothing, and a personal one costs
 everything it ever signed. No passphrase is the normal choice — the private key
@@ -525,8 +571,7 @@ them, so whichever identity you pick is the one that signs — but that identity
 and the account must agree.
 
 `GITHUB_TOKEN` is built in and needs no setup. It carries the ghcr mirror
-(`packages: write`), the git tag when `RELEASE_PAT` is absent, and the SARIF
-uploads (`security-events: write`).
+(`packages: write`) and the SARIF uploads (`security-events: write`).
 
 Use a Docker Hub **access token**, not the account password, scoped to
 Read/Write/**Delete** on this repository. Delete is required: `publish` removes
