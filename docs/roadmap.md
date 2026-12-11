@@ -33,19 +33,33 @@ touches those surfaces.
 ## Next
 
 **Cut a release.** Everything above the topmost `## [x.y.z]` heading in
-[`CHANGELOG.md`](../CHANGELOG.md) is unreleased, and it is additive and
-corrective throughout — and it carries the dependency updates that close the
-advisories still open against `main`. It is also the first release under the
-ref-scoped environments, so the first that proves `release` holds what the tag
-push and the signed housekeeping commit need.
+[`CHANGELOG.md`](../CHANGELOG.md) is unreleased, and it carries the dependency
+updates that close the advisories `advisories.yml` reports against `main`. It is
+also the first release that has to prove the signed housekeeping commit: the
+last one failed at signing because the key's passphrase was not in `release`.
 
-**Decide the libssl3 suppression before it lapses on 2026-11-30.**
+**Decide the libssl3 suppression before it lapses on 2027-01-31.**
 `.trivyignore.yaml` suppresses CVE-2026-84782 in the distroless base, with the
 reachability argument at the entry: huginn links neither libssl nor libcrypto
-and speaks no DTLS. On that date the suppression expires and Trivy blocks the
-pipeline. Either a rebuilt base image has landed by then — Dependabot's docker
-group proposes it, and the entry is deleted — or the runtime moves to a base
-without OpenSSL, which removes this whole class of alert rather than this one.
+and speaks no DTLS. It has been extended once already, because distroless had
+not rebuilt by the first expiry. Either a rebuilt base image has landed by then
+— Dependabot's docker group proposes it, and the entry is deleted — or the
+runtime moves to a base without OpenSSL, which removes this whole class of alert
+rather than this one.
+
+**Move off `chrono`.** RustSec declares it unmaintained (RUSTSEC-2026-0543),
+with no vulnerability known; `deny.toml` suppresses it until 2027-03-31 with
+the reachability argument. `time` is already in the tree under x509-parser, so
+switching adds no crate — but it changes how `ProbeResult::timestamp`
+serialises and how the console reads the local offset, and the JSON output is
+part of the stable surface ([`versioning.md`](versioning.md)).
+
+**Follow rustls off *ring*.** rustls deprecated `ring::default_provider()` for
+lacking post-quantum key exchange; the TLS probe still uses it, behind one
+`#[expect(deprecated)]` in `tls.rs`, because reqwest calls the same function
+for the InfluxDB writer and a second crypto backend would be the larger change.
+Move both together, once reqwest offers aws-lc-rs as its default or rustls drops
+*ring*.
 
 **Close the tag gap in `release`.** A tag push runs `release.yml` from the
 tagged commit, so anyone able to push a `v*` tag reaches the `release`
