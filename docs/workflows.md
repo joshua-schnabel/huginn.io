@@ -27,8 +27,8 @@ ones are `lockfile-maintenance.yml`'s.
 
 **Runs on** every pull request and pushes to `dev`/`main` — **not** on tags.
 
-That exclusion is load-bearing. `publish` creates the release tag as its final
-act, so a `v*.*.*` trigger here meant every release built twice: the tag started
+That exclusion is load-bearing. The pipeline creates the release tag as its
+final act, so a `v*.*.*` trigger here meant every release built twice: the tag started
 this workflow again, and its `publish` re-pointed `:x.y.z` at the second build
 while `release.yml` was already describing the first. v0.3.0 shipped that way.
 The release tag is this pipeline's output, never an entry into it.
@@ -111,26 +111,33 @@ must not (they are the required checks). `needs` orders everything.
     registry credentials are never reachable there. Its `if:` narrows the job to
     push events without loosening the dependency — an `if:` carrying no status
     function leaves the implicit `success()` on `needs` in place.
-12. **`publish`** (`if: push`) — assembles the multi-arch manifest from the
-    digests, mirrors it to ghcr with `skopeo copy --all`, deletes the staging
-    tags, and creates the git tag `vX.Y.Z`, **annotated with the manifest
-    digest**. It publishes **no new bytes**. The annotation is what lets
-    `release.yml` prove which build it is describing — see its
-    "Resolve and verify the released image digest" step.
+12. **`publish`** (`if: push`, environment `registry`) — assembles the
+    multi-arch manifest from the digests, mirrors it to ghcr with
+    `skopeo copy --all` and deletes the staging tags. It publishes **no new
+    bytes**, and hands the version, the manifest digest and whether a new tag is
+    due to the next job.
+13. **`tag`** (`main` only, and only for a version not yet tagged; environment
+    `release-tag`) — mints a one-hour token of the release app, checks out with
+    it, and pushes the git tag `vX.Y.Z`, **annotated with the manifest digest**.
+    The annotation is what lets `release.yml` prove which build it is
+    describing — see its "Resolve and verify the released image digest" step.
 
 **Gotchas**
 
-- `publish` checks out **twice**: credential-free at the top for the changelog
-  read and the remote tag check, and again with the token immediately before the
-  push that needs it. One checkout at the top would have put the credential
-  within reach of the four third-party actions this job uses, which is what it
-  did until F-11 — see
-  [`ci-cd.md`](ci-cd.md#what-can-reach-a-credential).
-- The tag is pushed with `RELEASE_PAT` where available. With `GITHUB_TOKEN`,
-  GitHub's recursion guard means `release.yml` never fires.
-- `publish` declares `contents: write`; inheriting `contents: read` makes
-  `git push origin vX.Y.Z` return 403, which is why the repository went so long
-  with no tags at all.
+- The tag push is a job of its own so that it can have an environment of its
+  own: `release-tag` holds the release app's key and admits only `main`, which
+  is what lets a tag ruleset admit that app alone to create `v*` tags. Before,
+  `publish` pushed it with `RELEASE_PAT`, which acts as the maintainer.
+- In `tag`, only `actions/checkout` runs between minting the token and the
+  push. `publish` checks out once, credential-free; one credentialed checkout
+  there had put the token within reach of four third-party actions until F-11 —
+  see [`ci-cd.md`](ci-cd.md#what-can-reach-a-credential).
+- The app token starts `release.yml`; a tag pushed with `GITHUB_TOKEN` would
+  not, because of GitHub's recursion guard. There is no fallback: without the
+  app, `tag` fails rather than push a tag that silently starts nothing.
+- `tag` itself holds `contents: read`; the write comes from the app token, which
+  is minted with `contents: write` alone. `publish` needs no repository write at
+  all any more.
 
 ## `security.yml` — ShellCheck, actionlint, Semgrep
 
@@ -267,7 +274,7 @@ the step that token.
   the required checks are green — for **cargo and docker** only.
 - **GitHub Actions** updates are never auto-merged, whatever their size. An
   action runs inside the jobs that hold credentials (`push` and `publish` run six
-  with `DOCKERHUB_TOKEN`, and with `RELEASE_PAT` on `main`); a crate or a base
+  with `DOCKERHUB_TOKEN`, `tag` two with the release app's token); a crate or a base
   image never does. SHA pinning is no defence against a malicious *new*
   release, since Dependabot proposes its SHA, and the cooldown only delays it —
   and what such code does in a job is on record: in March 2025 a compromised
@@ -345,7 +352,7 @@ inconsistent lockfile came from Dependabot's updater, not from Cargo.
 
 ## `release.yml` — Release, SBOM, and next-cycle prep
 
-**Runs on** a `v*.*.*` tag push (created by `ci.yml`'s `publish`), or manually
+**Runs on** a `v*.*.*` tag push (created by `ci.yml`'s `tag`), or manually
 via `workflow_dispatch` with an existing tag.
 
 1. **`resolve`** — validates the tag and splits it into `tag` and `version`.

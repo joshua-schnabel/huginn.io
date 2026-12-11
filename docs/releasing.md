@@ -104,8 +104,8 @@ merge dev → main
 ci.yml (main push)                          → DockerHub  :latest  :0.2.0
       ├─ builds nothing new — tags the already-scanned digests
       ├─ mirrors the exact image to ghcr.io → ghcr.io/.../huginn :latest :0.2.0
-      └─ creates the git tag, annotated
-         with the manifest digest           → v0.2.0
+      └─ creates the git tag as the release
+         app, annotated with the digest     → v0.2.0
                                                  │
                                                  ▼ (tag push — ci.yml ignores it)
 release.yml
