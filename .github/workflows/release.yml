@@ -1,6 +1,6 @@
 name: Release
 
-# Fires when ci.yml's publish job pushes the release tag `vX.Y.Z`. It does the
+# Fires when ci.yml's tag job pushes the release tag `vX.Y.Z`. It does the
 # two things that belong *after* the image is out, kept out of the image
 # pipeline on purpose:
 #   1. github-release — create the GitHub Release: notes from the matching
@@ -12,10 +12,10 @@ name: Release
 #      ## [Unreleased] block, fixes the compare links, and bumps the workspace
 #      version. It never pushes to main or dev directly.
 #
-# Tags are only ever created by publish after every gate passed. A hand-pushed
+# Tags are only ever created by ci.yml's tag job after every gate passed. A hand-pushed
 # tag would make a Release without those gates — so don't push v* tags by hand.
 # Two things now stop one from getting far: the tag has to point at a commit on
-# main, and it has to carry the `image-digest:` annotation that publish writes,
+# main, and it has to carry the `image-digest:` annotation that ci.yml writes,
 # matching what the registry currently serves for that version. ci.yml itself no
 # longer runs on tags at all, so a hand-pushed tag can no longer build or
 # publish an image either.
@@ -27,9 +27,9 @@ name: Release
 # a real identity, CI runs, and auto-merge completes. Without it the PR is still
 # opened (via GITHUB_TOKEN) but you must run CI / merge it yourself.
 #
-# The same GITHUB_TOKEN rule is why `publish` pushes the tag with RELEASE_PAT:
-# GitHub does not start a workflow from an event that token created, so a tag
-# pushed with it fires nothing here. muninn.io shipped with the same wiring and
+# The same GITHUB_TOKEN rule is why ci.yml's `tag` job pushes the tag with a
+# release-app token: GitHub does not start a workflow from an event that
+# GITHUB_TOKEN created, so a tag pushed with it fires nothing here. muninn.io shipped with the same wiring and
 # its v0.1.0 got its image, its mirror and its tag, and no Release at all,
 # because of exactly that.
 #
@@ -209,7 +209,7 @@ jobs:
           name: test-report
 
       # ── Tie this Release to the exact build that passed the gates ──────────
-      # ci.yml's publish job annotates the tag with the digest of the manifest it
+      # ci.yml annotates the tag with the digest of the manifest its publish job
       # scanned, integration-tested and pushed. Reading it back — and insisting
       # the registry still resolves `:x.y.z` to it — is what makes the notes and
       # the SBOM below describe a specific set of bytes rather than whatever

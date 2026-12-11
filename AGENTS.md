@@ -176,10 +176,12 @@ available. Every secret file is now fail-closed — missing, unreadable or empty
 stops startup. [ADR-0002](docs/adr/0002-secrets-from-files-only.md)
 
 **GitHub does not start a workflow from an event `GITHUB_TOKEN` created.** The
-recursion guard. `ci.yml`'s `publish` pushes the release tag, and with the
+recursion guard. `ci.yml` pushes the release tag, and with the
 built-in token `release.yml` (`on: push: tags`) never fires — the image ships and
-the Release does not. The tag push uses `RELEASE_PAT` where available, and
-`release.yml` has a `workflow_dispatch` entry point for when it is not.
+the Release does not. The tag is pushed by `ci.yml`'s `tag` job with a release
+GitHub App token, from the `release-tag` environment, and `release.yml` has a
+`workflow_dispatch` entry point for when that fails. An app rather than
+`RELEASE_PAT` so that a tag ruleset can admit the pipeline's identity alone.
 muninn.io hit this at its v0.1.0.
 
 **One version, in one place.** Internal crates are path dependencies with **no**

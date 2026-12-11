@@ -17,8 +17,8 @@ than from a number written into this sentence, which would be wrong the morning
 after the next release. The image is published to Docker Hub and mirrored
 byte-identically to ghcr.
 
-The release path was repaired along the way: the tag is pushed with
-`RELEASE_PAT` so `release.yml` actually fires, the version bump writes
+The release path was repaired along the way: the tag is pushed by an app
+rather than with `GITHUB_TOKEN` so `release.yml` actually fires, the version bump writes
 `Cargo.toml` and `Cargo.lock` together so `--locked` jobs do not fail on the
 release PR, and `ci.yml` no longer runs on tags — which is what stopped every
 release building twice. See [`ci-cd.md`](ci-cd.md).
@@ -62,15 +62,6 @@ lacking post-quantum key exchange; the TLS probe still uses it, behind one
 for the InfluxDB writer and a second crypto backend would be the larger change.
 Move both together, once reqwest offers aws-lc-rs as its default or rustls drops
 *ring*.
-
-**Close the tag gap in `release`.** A tag push runs `release.yml` from the
-tagged commit, so anyone able to push a `v*` tag reaches the `release`
-environment with a workflow of their own — the "tag must be on main" check lives
-in the file being replaced. Closing it needs a tag ruleset that lets only one
-identity create `v*` tags, and that identity cannot be `RELEASE_PAT`, which acts
-as the maintainer: the tag push has to move to an app first.
-[`ci-cd.md`](ci-cd.md#where-the-secrets-live) has the reasoning. Best done after
-a release has proved the environments as they are.
 
 **Bump the two scanner images by hand.** The actionlint and Semgrep images in
 `security.yml` are pinned by digest, and Dependabot does not update `container:`

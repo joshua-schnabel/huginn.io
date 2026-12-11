@@ -742,7 +742,7 @@ jobs:
           REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth.json
         run: |
           if [ -z "$DHUSER" ] || [ -z "$DHTOKEN" ]; then
-            echo "::error::DOCKERHUB_USERNAME (repository variable) and DOCKERHUB_TOKEN (secret in the registry and release environments) are not set — see docs/ci-cd.md"
+            echo "::error::DOCKERHUB_USERNAME (repository variable) and DOCKERHUB_TOKEN (secret in the registry environment) are not set — see docs/ci-cd.md"
             exit 1
           fi
           trap 'rm -f "$REGISTRY_AUTH_FILE"' EXIT
@@ -768,39 +768,45 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # ── Assemble the multi-arch manifest, tag it, tag the release ─────────────
+  # ── Assemble the multi-arch manifest and tag the image ────────────────────
   publish:
     name: Release · Publish to DockerHub
     runs-on: ubuntu-latest
     needs: [push]
     if: github.event_name == 'push'
-    # `release` on main, `registry` on dev. One job takes one environment, and
-    # this one needs DOCKERHUB_TOKEN on both branches but RELEASE_PAT only on
-    # main, where it pushes the tag. Choosing by ref keeps RELEASE_PAT out of
-    # every dev run; the price is DOCKERHUB_TOKEN stored in both environments,
-    # so a rotation is two updates. docs/ci-cd.md, "Where the secrets live".
-    environment: ${{ github.ref == 'refs/heads/main' && 'release' || 'registry' }}
+    # `registry` on both branches. This job used to pick `release` on main,
+    # because it also pushed the git tag with RELEASE_PAT; the tag is the `tag`
+    # job's now, so the only secret here is DOCKERHUB_TOKEN, and that is
+    # `registry`'s. docs/ci-cd.md, "Where the secrets live".
+    environment: registry
     timeout-minutes: 15
     permissions:
-      # contents: write — the "Create git tag" step. Inheriting `contents: read`
-      #   made `git push origin vX.Y.Z` 403.
       # packages: write — the "Mirror image to ghcr.io" step pushes to GHCR with
-      #   the built-in GITHUB_TOKEN.
-      contents: write
+      #   the built-in GITHUB_TOKEN. Nothing here writes to the repository any
+      #   more, so `contents` stays at read.
+      contents: read
       packages: write
+    # What the `tag` job needs to create the tag, and the decision whether to.
+    # The version is validated SemVer and the digest is read back from the
+    # registry, so neither can carry anything a shell would interpret; `tag`
+    # still takes both through `env:`.
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      digest: ${{ steps.manifest.outputs.digest }}
+      create-tag: ${{ github.ref == 'refs/heads/main' && steps.tag_check.outputs.exists == 'false' }}
     steps:
-      # Credential-free, and it is the only checkout most of this job needs:
-      # what follows reads CHANGELOG.md and asks the *remote* whether a tag
-      # exists. The credentialed one is taken later, immediately before the push
-      # that needs it.
+      # Credential-free, and the only checkout this job needs: what follows
+      # reads CHANGELOG.md and asks the *remote* whether a tag exists. The
+      # credentialed checkout for the tag push is the `tag` job's.
       #
       # This used to be a single credentialed checkout at the top, carrying a
       # comment that said "nothing between here and there executes third-party
       # code — no cargo, no build". That was false: `download-artifact`,
-      # `metadata-action`, `setup-buildx-action` and `login-action` all run
+      # `metadata-action`, `setup-buildx-action` and `login-action` all ran
       # between it and the tag push, each with the workspace's `.git/config` —
-      # and so the token in it — in reach. F-11 of the 2026-08-12 audit. Rather
-      # than correct the comment, the split makes the claim true.
+      # and so the token in it — in reach. F-11 of the 2026-08-12 audit. It was
+      # split into two checkouts first; the push now lives in a job of its own,
+      # where no third-party action but checkout ever sees the token.
       #
       # No `fetch-depth: 0` either. It was justified as "needed to read git
       # history for version tagging", and nothing here reads history: the
@@ -980,51 +986,78 @@ jobs:
             echo "delete ${tag}: HTTP ${code}"
           done
 
-      # ── Create git tag on main (if new version) ───────────────────────────
-      # Last, deliberately: everything above has to have succeeded before a tag
-      # exists, because the tag is what release.yml reacts to.
-      #
-      # The message carries the manifest digest. An annotated tag is the right
-      # place for it — it is created by the job that knows the digest, it is
-      # immutable once pushed, and it travels with the repository rather than
-      # with an artifact that expires. release.yml reads it back and refuses to
-      # release if the registry's `:x.y.z` no longer resolves to it. The
-      # `image-digest:` prefix is the contract between the two files; keep them
-      # in step.
-      # The credentialed checkout, taken here and not at the top of the job, so
-      # that nothing between it and the `git push` below executes third-party
-      # code. That is now literally true — the four actions this job uses have
-      # all run by this point — where the single checkout it replaces only
-      # claimed it (F-11).
-      #
-      # RELEASE_PAT rather than the built-in token, because of what has to happen
-      # after the push: GitHub does not start a workflow from an event that
-      # GITHUB_TOKEN created — the recursion guard — so a tag pushed with it
-      # fires nothing and release.yml (`on: push: tags`) never runs. muninn.io
-      # shipped with the same wiring and hit it at v0.1.0: the image, the ghcr
-      # mirror and the tag all went out, and the GitHub Release, the test report
-      # and the housekeeping PR did not. It is the same secret prepare-dev
-      # already needs, for the same underlying reason.
-      #
-      # The fallback keeps the pipeline working without the secret: the tag is
-      # still created, and release.yml is then driven by hand through its
-      # workflow_dispatch entry point.
-      #
-      # `clean: false` only to skip a pointless `git clean -ffdx` of a workspace
-      # nothing has written to — the digests live under `runner.temp`, not here.
-      - name: Check out again, with the credential the push needs
-        if: github.ref == 'refs/heads/main' && steps.tag_check.outputs.exists == 'false'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+  # ── Tag the release, as the release app ───────────────────────────────────
+  # Its own job for the sake of one environment. The tag used to be pushed from
+  # `publish` with RELEASE_PAT, which acts as the maintainer — so no tag ruleset
+  # could tell the pipeline's tag from a hand-pushed one, and anyone able to
+  # push a `v*` tag reached the `release` environment through release.yml run
+  # from the tagged commit. The push is now the release app's, whose key lives
+  # in `release-tag` (deployment rule: `main` only), so a ruleset can admit
+  # that app alone to create `v*` tags. docs/ci-cd.md, "Where the secrets live".
+  #
+  # Last, deliberately: `needs: publish` means the manifest, the ghcr mirror and
+  # the staging cleanup have all succeeded before a tag exists, because the tag
+  # is what release.yml reacts to.
+  #
+  # The message carries the manifest digest. An annotated tag is the right place
+  # for it — it is created from the job that knows the digest, it is immutable
+  # once pushed, and it travels with the repository rather than with an
+  # artifact that expires. release.yml reads it back and refuses to release if
+  # the registry's `:x.y.z` no longer resolves to it. The `image-digest:` prefix
+  # is the contract between the two files; keep them in step.
+  #
+  # An app token, not GITHUB_TOKEN, because of what has to happen after the
+  # push: GitHub does not start a workflow from an event that GITHUB_TOKEN
+  # created — the recursion guard — so a tag pushed with it fires nothing and
+  # release.yml (`on: push: tags`) never runs. muninn.io hit that at v0.1.0.
+  # The guard is about GITHUB_TOKEN only; a tag an app pushes does start
+  # release.yml, the same way the maintenance app's PRs start CI.
+  #
+  # There is no fallback. Without the app this job fails, visibly, where the
+  # old `RELEASE_PAT || GITHUB_TOKEN` pushed a tag that silently started
+  # nothing. The image is out by then either way; rerun this job once the app
+  # is configured, or drive release.yml by hand (workflow_dispatch).
+  tag:
+    name: Release · Tag
+    runs-on: ubuntu-latest
+    needs: [publish]
+    if: github.event_name == 'push' && needs.publish.outputs.create-tag == 'true'
+    environment: release-tag
+    timeout-minutes: 5
+    permissions:
+      # The write comes from the app token; the job's own GITHUB_TOKEN needs
+      # nothing beyond the default.
+      contents: read
+    steps:
+      # First, and nothing but checkout runs between this and the push: the
+      # token is minted only once there is nothing left to do but use it, and
+      # the action's post step revokes it when the job ends, long before its
+      # hour is up.
+      - name: Mint a one-hour app token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          clean: false
-          token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          # Narrower than the installation if it ever grows: a tag push needs
+          # this one permission and nothing else.
+          permission-contents: write
+
+      # Credentialed on purpose — the push below needs it — and the only
+      # checkout in the job, of exactly the commit `publish` released.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.app.outputs.token }}
 
       - name: Create git tag
-        if: github.ref == 'refs/heads/main' && steps.tag_check.outputs.exists == 'false'
         env:
-          TAG: ${{ steps.version.outputs.tag }}
-          DIGEST: ${{ steps.manifest.outputs.digest }}
+          TAG: ${{ needs.publish.outputs.tag }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
         run: |
+          if [ -z "$TAG" ] || [ -z "$DIGEST" ]; then
+            echo "::error::publish handed over no tag or no digest; refusing to create an unverifiable tag"
+            exit 1
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git tag "$TAG" -m "Release $TAG" -m "image-digest: $DIGEST"
