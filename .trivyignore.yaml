@@ -55,3 +55,27 @@ vulnerabilities:
       links neither libssl nor libcrypto (rustls only), and the flaw is in DTLS,
       which huginn does not use. Fixed in Debian, not yet in distroless.
     expired_at: 2027-01-31
+
+  # glibc in the distroless runtime — the same gap as the entry above: Debian
+  # ships the fix, distroless had not rebuilt, and on 2026-12-11 `latest` was
+  # still the digest pinned in the Dockerfile. Unlike libssl3, libc6 is loaded:
+  # huginn links it. The flaw is reachable only in AT_SECURE mode, which the
+  # kernel sets when an exec *gains* privilege — a setuid/setgid binary or file
+  # capabilities. Reachability, in huginn's deployment:
+  #   - The image starts `huginn` directly as `nonroot` (`USER` in the
+  #     Dockerfile); the binary carries no setuid bit.
+  #   - Both compose files set `no-new-privileges` and drop every capability,
+  #     so no exec in the container can gain privilege, and AT_SECURE is never
+  #     set.
+  #   - huginn spawns no process at all: no `std::process::Command` in non-test
+  #     code, and the image has no shell to reach one through.
+  # Without AT_SECURE, glibc honours OUTPUT_CHARSET by design and there is no
+  # boundary to cross; whoever sets the container's environment already holds
+  # what the exploit would grant. Delete this entry with the one above.
+  - id: CVE-2026-136270
+    statement: >-
+      glibc in the distroless base; exploitable only in AT_SECURE (setuid or
+      capability-gaining) programs, and huginn runs as nonroot with
+      no-new-privileges, all capabilities dropped and no process spawning.
+      Fixed in Debian, not yet in distroless.
+    expired_at: 2027-01-31

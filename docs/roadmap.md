@@ -38,12 +38,14 @@ updates that close the advisories `advisories.yml` reports against `main`. It is
 also the first release that has to prove the signed housekeeping commit: the
 last one failed at signing because the key's passphrase was not in `release`.
 
-**Decide the libssl3 suppression before it lapses on 2027-01-31.**
-`.trivyignore.yaml` suppresses CVE-2026-84782 in the distroless base, with the
-reachability argument at the entry: huginn links neither libssl nor libcrypto
-and speaks no DTLS. It has been extended once already, because distroless had
+**Decide the two base-image suppressions before they lapse on 2027-01-31.**
+`.trivyignore.yaml` suppresses CVE-2026-84782 (libssl3) and CVE-2026-136270
+(glibc) in the distroless base, with the reachability argument at each entry:
+huginn links neither libssl nor libcrypto and speaks no DTLS, and the glibc
+flaw needs a privilege-gaining exec that nonroot, `no-new-privileges` and no
+process spawning rule out. It has been extended once already, because distroless had
 not rebuilt by the first expiry. Either a rebuilt base image has landed by then
-— Dependabot's docker group proposes it, and the entry is deleted — or the
+— Dependabot's docker group proposes it, and the entries are deleted — or the
 runtime moves to a base without OpenSSL, which removes this whole class of alert
 rather than this one.
 
