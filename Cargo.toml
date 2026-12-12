@@ -97,7 +97,10 @@ colored = "3"
 # async-native-tls = "0.5"   # removed: not used
 
 # Time
-chrono = { version = "0.4", features = ["serde"] }
+# `time` rather than `chrono` (unmaintained, RUSTSEC-2026-0543): already in the
+# tree under x509-parser, so this adds no crate. Only `parsing`, for reading an
+# RFC 3339 timestamp back; huginn writes its timestamps itself (types.rs).
+time = { version = "0.3", default-features = false, features = ["std", "parsing"] }
 # tokio-cron-scheduler removed: scheduler uses simple tokio::time::interval()
 # tokio-cron-scheduler = "0.11"
 

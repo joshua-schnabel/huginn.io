@@ -15,7 +15,7 @@ reqwest = { workspace = true }
 anyhow = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-chrono = { workspace = true }
+time = { workspace = true }
 hickory-resolver = { workspace = true }
 x509-parser = { workspace = true }
 rustls = { workspace = true }

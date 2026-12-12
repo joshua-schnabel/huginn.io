@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The console's pretty output prints the time in UTC, marked `Z`,** rather than in local time. Reading the local offset with `time` needs its `local-offset` feature, which refuses to read it once a second thread exists on Unix — under tokio, always — and a container runs in UTC anyway. The pretty output is not part of the stable surface ([`docs/versioning.md`](docs/versioning.md)).
+
+### Security
+
+- **`chrono` is gone; `time` does its work.** RustSec declares `chrono` unmaintained (RUSTSEC-2026-0543), and `deny.toml` suppressed it until 2027-03-31; the suppression is removed with the crate. `time` was already in the tree under x509-parser, so the lockfile only loses crates — `chrono` and nine of its platform dependencies — and gains none. `ProbeResult::timestamp` serialises byte for byte as before: `chrono` wrote the fraction as none, 3, 6 or 9 digits, where `time`'s own RFC 3339 formatter trims trailing zeros, so huginn writes the string itself and a test pins the four widths. Reading still accepts any RFC 3339 offset and converts to UTC.
+
 ## [1.1.4] - 2026-12-12
 
 ### Changed
