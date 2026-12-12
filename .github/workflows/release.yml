@@ -20,12 +20,12 @@ name: Release
 # longer runs on tags at all, so a hand-pushed tag can no longer build or
 # publish an image either.
 #
-# NOTE: prepare-dev needs a RELEASE_PAT secret (a PAT or fine-grained token with
-# contents:write + pull-requests:write on this repo). A PR opened with the
-# built-in GITHUB_TOKEN does NOT trigger ci.yml, so its required checks would
-# never run and auto-merge would hang. With RELEASE_PAT the PR is attributed to
-# a real identity, CI runs, and auto-merge completes. Without it the PR is still
-# opened (via GITHUB_TOKEN) but you must run CI / merge it yourself.
+# NOTE: prepare-dev pushes its branch and opens its PR with a token of the
+# release GitHub App (contents:write + pull-requests:write on this repo). A PR
+# opened with the built-in GITHUB_TOKEN does NOT trigger ci.yml, so its required
+# checks would never run and auto-merge would hang; one opened by the app does.
+# Without the app the job fails before pushing; the release itself is complete
+# by then, and the housekeeping is done by hand (docs/releasing.md).
 #
 # The same GITHUB_TOKEN rule is why ci.yml's `tag` job pushes the tag with a
 # release-app token: GitHub does not start a workflow from an event that
@@ -392,23 +392,22 @@ jobs:
     name: Prepare dev for next cycle
     runs-on: ubuntu-latest
     needs: [resolve, github-release]
-    # RELEASE_PAT and the GPG key come from the `release` environment (`main`
-    # and `v*.*.*` tags). The tag rule is the one gap it leaves: a tag push runs
-    # the workflow file from the tagged commit, and `github-release`'s "tag must
-    # be on main" check is in that same file. docs/ci-cd.md, "Where the secrets
-    # live", says what would close it.
+    # The release app's key and the GPG key come from the `release` environment
+    # (`main` and `v*.*.*` tags). A tag push runs the workflow file from the
+    # tagged commit; the tag ruleset is what keeps that safe, by letting only
+    # the release app create `v*` tags. docs/ci-cd.md, "Where the secrets live".
     environment: release
     timeout-minutes: 10
+    # The writes come from the release app's token; GITHUB_TOKEN only reads.
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: dev
           fetch-depth: 0
-          # PAT so the branch push + PR trigger ci.yml (GITHUB_TOKEN would not).
-          token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+          # No credential here: the push uses the app token minted below.
+          persist-credentials: false
 
       # ── Commit signing ────────────────────────────────────────────────────
       # `dev` and `main` both carry a `required_signatures` rule, so a commit
@@ -487,12 +486,32 @@ jobs:
             exit 1
           fi
 
+      # The release app's token, minted here and not earlier: from this point
+      # only this repository's own script runs until the push and the PR, no
+      # third-party action. The checkout above holds no credential. An app
+      # rather than RELEASE_PAT, which acted as the maintainer; an app token,
+      # unlike GITHUB_TOKEN, makes the pushed branch and the PR start ci.yml.
+      # The action's post step revokes the token when the job ends.
+      - name: Mint a one-hour app token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          # Push the branch, open the PR, enable auto-merge — nothing else.
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Open housekeeping PR into dev
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
           V: ${{ needs.resolve.outputs.version }}
         run: |
+          # git pushes through gh's credential helper, which reads GH_TOKEN
+          # from the environment: the token never lands in .git/config and
+          # never in argv.
+          gh auth setup-git --hostname github.com
           DATE=$(date +%F)
           BR="release/prepare-after-v${V}"
           git switch -c "$BR"
@@ -592,4 +611,4 @@ jobs:
           # Feature branches keep squashing; the ruleset allows both on dev for
           # exactly this reason.
           gh pr merge --auto --merge "$BR" || \
-            echo "::warning::Could not enable auto-merge (RELEASE_PAT missing, or merge commits not allowed on dev?). Merge the PR by hand — with a merge commit."
+            echo "::warning::Could not enable auto-merge (does the release app have Pull requests: write, and are merge commits allowed on dev?). Merge the PR by hand — with a merge commit."
