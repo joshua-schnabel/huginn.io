@@ -180,8 +180,10 @@ recursion guard. `ci.yml` pushes the release tag, and with the
 built-in token `release.yml` (`on: push: tags`) never fires — the image ships and
 the Release does not. The tag is pushed by `ci.yml`'s `tag` job with a release
 GitHub App token, from the `release-tag` environment, and `release.yml` has a
-`workflow_dispatch` entry point for when that fails. An app rather than
-`RELEASE_PAT` so that a tag ruleset can admit the pipeline's identity alone.
+`workflow_dispatch` entry point for when that fails. An app rather than a
+personal access token so that a tag ruleset can admit the pipeline's identity
+alone; the release and housekeeping PRs use the same app, so no credential in
+the pipeline acts as the maintainer.
 muninn.io hit this at its v0.1.0.
 
 **One version, in one place.** Internal crates are path dependencies with **no**
