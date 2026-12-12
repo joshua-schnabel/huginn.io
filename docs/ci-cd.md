@@ -149,6 +149,10 @@ push too, but check out without a credential and give git the app token through
 `.git/config`; neither runs cargo. `release.yml` is split into `test-report` (`contents: read`, runs cargo,
 uploads an artefact) and `github-release` (`contents: write`, downloads it) for
 exactly this reason. If you add a cargo step, it belongs in the first job.
+The SBOM follows the same shape for the same reason: trivy-action installs and
+runs Trivy, so it runs in `image` (`contents: read`), and `github-release` only
+uploads the file. Until 2026-12 it ran inside `github-release`, under a comment
+saying that job ran no third-party code.
 
 **Cargo is not the only third-party code, which is the harder half.** `publish`
 runs no cargo and still ran four third-party actions — `download-artifact`,

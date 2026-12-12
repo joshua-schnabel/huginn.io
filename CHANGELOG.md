@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The release SBOM is made in a job that cannot write to the repository.** `release.yml`'s `github-release` holds `contents: write` and carried a comment saying it ran no third-party code, while it ran `aquasecurity/trivy-action` — which installs Trivy from the Actions cache or by install script and executes it — to generate the SBOM. Digest verification and SBOM generation now run in a new `image` job with `contents: read`; `github-release` downloads the file as an artefact and uploads it with `gh`, and its only actions are `actions/checkout` and `actions/download-artifact`. A failed SBOM step now stops the run before the Release is created, rather than after.
 - **`chrono` is gone; `time` does its work.** RustSec declares `chrono` unmaintained (RUSTSEC-2026-0543), and `deny.toml` suppressed it until 2027-03-31; the suppression is removed with the crate. `time` was already in the tree under x509-parser, so the lockfile only loses crates — `chrono` and nine of its platform dependencies — and gains none. `ProbeResult::timestamp` serialises byte for byte as before: `chrono` wrote the fraction as none, 3, 6 or 9 digits, where `time`'s own RFC 3339 formatter trims trailing zeros, so huginn writes the string itself and a test pins the four widths. Reading still accepts any RFC 3339 offset and converts to UTC.
 
 ## [1.1.4] - 2026-12-12
