@@ -385,8 +385,9 @@ via `workflow_dispatch` with an existing tag.
   On a dispatch the latter two describe the branch the button was pressed on,
   which would make "refuse tags that are not on main" vacuous and the test report
   describe code the release does not contain.
-- `prepare-dev` needs `RELEASE_PAT` so its PR triggers CI; without it the PR is
-  opened but auto-merge hangs.
+- `prepare-dev` pushes and opens its PR with the release app's token, so the PR
+  triggers CI; a `GITHUB_TOKEN` PR would not. Without the app the job fails
+  after the Release is out, and the housekeeping is done by hand.
 - The version bump writes `Cargo.toml` **and** `Cargo.lock`. Bumping only the
   manifest makes every `--locked` job fail before a test runs.
 - **A clean merge of `main` is not a correct changelog.** The release renames
@@ -415,6 +416,9 @@ it checks `dev` out — but its job takes the `release` environment, which admit
 - Stamps the changelog and the workspace version, then opens an auto-merging PR
   into `main` with `--merge`, not `--squash` — `dev → main` is the one place this
   repository keeps history.
+- The push and the PR use a one-hour token of the release app, minted just
+  before the step that uses it; the checkout carries no credential. Without the
+  app the job fails before anything is pushed.
 
 From the merge on, the normal path takes over. It is an entry point, not a second
 release path: it produces the same PR the manual flow does, and every gate still

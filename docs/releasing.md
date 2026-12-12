@@ -19,7 +19,7 @@ Run the **Release (dispatch)** workflow and pick the bump type — that's it.
 2. Choose **`bump`**: `patch`, `minor`, or `major`. Run it on **`main`** — the
    default in the dialog. It releases `dev` either way, because it checks `dev`
    out itself; the branch only decides which copy of the workflow runs, and the
-   `release` environment that holds `RELEASE_PAT` and the signing key admits
+   `release` environment that holds the release app's key and the signing key admits
    `main` and `v*.*.*` tags, not `dev`. Started on `dev`, it fails at the key
    import with "GPG_PRIVATE_KEY is not set".
 

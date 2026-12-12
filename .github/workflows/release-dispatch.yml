@@ -7,9 +7,10 @@ name: Release (dispatch)
 # ci.yml publishes the image (DockerHub + ghcr) and tags vX.Y.Z, then
 # release.yml creates the GitHub Release and reopens the changelog on dev.
 #
-# Only the repository owner may run it (the first step asserts this). RELEASE_PAT
-# is needed so the release PR triggers CI and can auto-merge — see release.yml
-# and docs/ci-cd.md. Without it the PR is still opened; you'd merge it by hand.
+# Only the repository owner may run it (the first step asserts this). The branch
+# push and the PR go through a release-app token, so that the PR starts CI and
+# can auto-merge — see release.yml and docs/ci-cd.md. Without the app the job
+# fails before anything is pushed.
 
 on:
   workflow_dispatch:
@@ -20,15 +21,15 @@ on:
         options: [patch, minor, major]
         default: patch
 
+# The writes come from the release app's token; GITHUB_TOKEN only reads.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   release:
     name: Prepare and merge release
     runs-on: ubuntu-latest
-    # RELEASE_PAT and the GPG key come from the `release` environment, which
+    # The release app's key and the GPG key come from the `release` environment, which
     # admits `main` and `v*.*.*` tags only. A workflow_dispatch run uses the
     # workflow file of whichever ref it was started on, so with repository
     # secrets a pushed branch carrying an edited copy of this file, dispatched
@@ -52,7 +53,7 @@ jobs:
         with:
           ref: dev
           fetch-depth: 0
-          token: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
       # ── Commit signing ────────────────────────────────────────────────────
       # `dev` and `main` both carry a `required_signatures` rule, so a commit
@@ -131,13 +132,33 @@ jobs:
             exit 1
           fi
 
+      # The release app's token, minted here and not earlier: from this point
+      # only this repository's own script runs until the push and the PR, no
+      # third-party action. The checkout above holds no credential. An app
+      # rather than RELEASE_PAT, which acted as the maintainer; an app token,
+      # unlike GITHUB_TOKEN, makes the pushed branch and the PR start ci.yml.
+      # The action's post step revokes the token when the job ends.
+      - name: Mint a one-hour app token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          # Push the branch, open the PR, enable auto-merge — nothing else.
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Compute version, stamp changelog, open release PR
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PAT || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           BUMP: ${{ inputs.bump }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
           set -euo pipefail
+          # git pushes through gh's credential helper, which reads GH_TOKEN
+          # from the environment: the token never lands in .git/config and
+          # never in argv.
+          gh auth setup-git --hostname github.com
 
           # Base = the higher of the latest v* tag and the top CHANGELOG version,
           # so the very first release still bumps from the changelog's version.
@@ -214,4 +235,4 @@ jobs:
           # give main a single commit whose parents dev never shares, and the
           # next `main → dev` sync would conflict with itself.
           gh pr merge --auto --merge "$BR" || \
-            echo "::warning::Could not enable auto-merge (RELEASE_PAT missing?). Merge the PR manually."
+            echo "::warning::Could not enable auto-merge (does the release app have Pull requests: write?). Merge the PR manually."
