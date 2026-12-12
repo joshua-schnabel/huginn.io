@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-11
+
 ### Changed
 
 - **The committed `.claude/settings.json` no longer pre-approves `git fetch` or `git branch`.** The file is meant to approve only what cannot change anything — gates, inspection, read-only `git`/`gh` queries — and these two broke that as prefix rules: `git fetch --upload-pack=<cmd>` runs an arbitrary command, and `git branch -D` deletes a branch. Both now go through the normal permission check. Prefix rules match strings, not flags, so a subcommand that is read-only in its common form is not a reason to approve every form of it.
@@ -247,7 +249,8 @@ Fixes the tail of the release path. huginn's own code is untouched — the image
 - Documentation: `README.md`, `docs/getting-started.md`, `docs/configuration.md`, `docs/influxdb.md`, `docs/security.md`, `docs/troubleshooting.md`
 - `CONTRIBUTING.md` with branching workflow, PR process, Conventional Commits, release process
 
-[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.2
 [1.1.1]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.1
 [1.1.0]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.0
 [1.0.0]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.0.0
