@@ -466,6 +466,31 @@ do. Nothing here needs it: the release PR and the housekeeping PR are opened
 with the release app's token, the lockfile PR with the maintenance app's, and
 neither is GitHub Actions. No job falls back to `GITHUB_TOKEN` for a PR.
 
+**Allow only the actions the workflows use** (Settings → Actions → General →
+Actions permissions). "Require actions to be pinned to a full-length commit SHA"
+is on, and it fixes *which commit* runs — not *whose code* it is: with "Allow all
+actions" any public action runs the moment a workflow names it. So:
+
+- **Allow joshua-schnabel, and select non-joshua-schnabel, actions and reusable
+  workflows**, with **Allow actions created by GitHub** ticked — that covers
+  `actions/*` and `github/codeql-action`.
+- **Allow actions by Marketplace verified creators** stays **off**; it would be
+  nearly as broad as before.
+- **Allow specified actions and reusable workflows**:
+
+  ```text
+  dtolnay/rust-toolchain@*, Swatinem/rust-cache@*, aquasecurity/trivy-action@*, aquasecurity/setup-trivy@*, docker/setup-buildx-action@*, docker/metadata-action@*, docker/login-action@*, docker/build-push-action@*, dependabot/fetch-metadata@*
+  ```
+
+`@*` admits every version, so Dependabot's bumps keep working; the SHA pin
+decides which one runs. Only a *new* action needs an entry, and without one its
+job fails at "Set up job", naming the action. **`aquasecurity/setup-trivy`
+appears in no workflow** — `trivy-action` is a composite action that calls it
+(and `actions/cache`) internally — and without it every Trivy scan fails. The
+other composite action, `dtolnay/rust-toolchain`, calls none; the rest run on
+Node and call none either. Check the result with
+`gh api repos/<owner>/huginn.io/actions/permissions/selected-actions`.
+
 **After the first publish**, set the `huginn` package in GitHub → Packages to
 **Public**; it defaults to private, and `docker pull ghcr.io/…` would need auth.
 
