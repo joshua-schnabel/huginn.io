@@ -68,18 +68,10 @@ the image. Check again quarterly; the comment at the Semgrep pin says how.
 
 From a review of the workflows and the repository settings on 2026-12-12. It
 found no way for a fork pull request, or a branch that was never merged, to
-reach a secret. What it did find is below, most serious first. None of it is
-recorded in [`security-audit.md`](security-audit.md) yet; an item that is fixed
-moves there with its reasoning.
-
-**Take the SBOM out of `github-release`.** That job holds `contents: write`, and
-its comment in `release.yml` says it "runs no third-party code". It runs
-`aquasecurity/trivy-action` for the SBOM, which installs a Trivy binary through
-a script and restores both the binary and the database from the Actions cache.
-With `contents: write` and no required review, that code can rewrite a release
-and its assets, and merge any pull request whose checks are green. It is F-11's
-shape again. Generate the SBOM in a job of its own with `contents: read`, hand
-it over as an artefact like the test report, and make the comment true.
+reach a secret. What it did find is below, most serious first. It is not
+recorded as a pass in [`security-audit.md`](security-audit.md); an item that is
+fixed leaves this list, and its CHANGELOG entry carries the reasoning — the
+SBOM moving out of `release.yml`'s `github-release` was the first.
 
 **Make a published image verifiable.** Docker Hub tags can be overwritten, and
 `DOCKERHUB_TOKEN` is reachable from `dev` as well as `main`. The only anchor is
