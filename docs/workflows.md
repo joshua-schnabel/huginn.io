@@ -364,13 +364,19 @@ via `workflow_dispatch` with an existing tag.
    job because it runs cargo, and the job that attaches the report can write to
    the repository. Report generation is best-effort: a formatting bug must not
    withhold a Release whose tests passed.
-3. **`github-release`** (`contents: write`) — refuses a tag that is not on
+3. **`image`** (`contents: read`) — reads the digest recorded in the tag,
+   refuses the release if the registry now resolves the version to anything
+   else, generates a CycloneDX SBOM from that **digest** with trivy-action and
+   uploads it as an artefact. A separate job because trivy-action installs and
+   runs Trivy — third-party code that must not share a job with a write token.
+4. **`github-release`** (`contents: write`) — refuses a tag that is not on
    `main`, then creates the Release: notes from the version's `CHANGELOG.md`
    section, container pull commands, the manifest digest (best-effort), and the
    test summary if there is one. `0.x` and any `-prerelease` are flagged
-   pre-release. Then generates an SBOM from the **published** tag and attaches
-   it. Idempotent throughout.
-4. **`prepare-dev`** — merges `main` back into `dev` and opens an
+   pre-release. Attaches the test report and the SBOM from the two read-only
+   jobs. Its only actions are `actions/checkout` and
+   `actions/download-artifact`. Idempotent throughout.
+5. **`prepare-dev`** — merges `main` back into `dev` and opens an
    **auto-merging PR into `dev`** (merge commit, for the ancestry) that reopens
    a fresh `## [Unreleased]` through `scripts/reopen-changelog.sh`, repoints the
    compare links, and bumps the workspace version through

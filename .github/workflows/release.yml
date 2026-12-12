@@ -7,7 +7,9 @@ name: Release
 #      CHANGELOG.md section, enriched with the published container images
 #      (pull commands + manifest digest) and a test summary; the full suite is
 #      re-run with coverage on the tagged commit and attached as
-#      test-report.md (scripts/test-report.sh).
+#      test-report.md (scripts/test-report.sh), and an SBOM of the published
+#      image is attached beside it. Both are made in read-only jobs
+#      (test-report, image) and only uploaded by github-release.
 #   2. prepare-dev    — open an auto-merging PR into dev that reopens a fresh
 #      ## [Unreleased] block, fixes the compare links, and bumps the workspace
 #      version. It never pushes to main or dev directly.
@@ -163,50 +165,29 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # ── Create the GitHub Release from the CHANGELOG section ───────────────────
-  # Runs no third-party code: git, awk, jq, gh and docker only. That is what
-  # makes `contents: write` acceptable here.
-  github-release:
-    name: GitHub Release
+  # ── Resolve the released image and describe it, with no write access ──────
+  # Its own job for the reason test-report is one: the SBOM comes from
+  # trivy-action, which installs Trivy — from the Actions cache when it can,
+  # with an install script when it cannot — and runs it. That is third-party
+  # code, and it used to run in github-release, next to a `contents: write`
+  # token, under a comment saying that job ran none. Here the token is
+  # read-only, and what crosses into github-release is the digest output and
+  # one artefact file.
+  image:
+    name: Released image
     runs-on: ubuntu-latest
-    needs: [resolve, test-report]
+    needs: resolve
     timeout-minutes: 15
     permissions:
-      contents: write   # gh release create + asset upload
+      contents: read
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.resolve.outputs.tag }}
           persist-credentials: false
-          fetch-depth: 0   # needed to prove the tag is on main
-
-      # Nothing protects `refs/tags/v*` server-side, so a hand-pushed tag would
-      # otherwise create a GitHub Release — and trigger prepare-dev below — for a
-      # commit that never passed a release gate. The dispatch entry point makes
-      # this check matter more, not less: it takes a tag name as input.
-      #
-      # The commit under test is the checkout's HEAD, i.e. the tag's commit.
-      # github.sha would be the branch a dispatch was started from, which is
-      # always on main and would make the check vacuous.
-      - name: Refuse tags that are not on main
-        env:
-          TAG: ${{ needs.resolve.outputs.tag }}
-        run: |
-          git fetch --no-tags origin main
-          if ! git merge-base --is-ancestor "$(git rev-parse HEAD)" FETCH_HEAD; then
-            echo "::error::tag $TAG does not point at a commit on main"
-            exit 1
-          fi
-          echo "OK: $TAG is on main"
-
-      # continue-on-error for the same reason the build step above is
-      # best-effort: when no report was produced there is no artefact to fetch,
-      # and that must not withhold a Release whose tests passed.
-      - name: Download the test report
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: test-report
+          fetch-depth: 0   # brings the annotated tag object, which holds the digest
 
       # ── Tie this Release to the exact build that passed the gates ──────────
       # ci.yml annotates the tag with the digest of the manifest its publish job
@@ -268,13 +249,108 @@ jobs:
             echo "verified=no" >> "$GITHUB_OUTPUT"
           fi
 
+      # ── SBOM for the published image ──────────────────────────────────────
+      # ci.yml already produced one per architecture from the build artefact and
+      # kept it for 90 days. This one is generated from the *published* image, so
+      # the file attached to a release describes what someone actually pulls, and
+      # outlives the CI artefact's retention.
+      #
+      # By digest, not by `:x.y.z`. An SBOM is believed — it is the document
+      # people reach for when asked what shipped — so it must name bytes rather
+      # than a mutable pointer to them. At v0.3.0 the pointer moved while this
+      # workflow was running, which is the whole reason the digest is verified
+      # above.
+      - name: Generate SBOM for the released image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ vars.DOCKERHUB_USERNAME }}/huginn@${{ steps.image.outputs.digest }}
+          format: cyclonedx
+          output: sbom.cdx.json
+          exit-code: "0"
+
+      - name: Name the SBOM after the version
+        env:
+          V: ${{ needs.resolve.outputs.version }}
+        run: |
+          if [ -s sbom.cdx.json ]; then
+            mv sbom.cdx.json "huginn-${V}.cdx.json"
+          else
+            echo "::warning::no SBOM was produced for v$V"
+          fi
+
+      - name: Upload the SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: huginn-${{ needs.resolve.outputs.version }}.cdx.json
+          # The missing file is already a warning above.
+          if-no-files-found: warn
+          retention-days: 7
+
+  # ── Create the GitHub Release from the CHANGELOG section ───────────────────
+  # Its only actions are actions/checkout and actions/download-artifact; the
+  # rest is git, awk and gh. That is what makes `contents: write` acceptable
+  # here. The
+  # test report and the SBOM arrive as artefact files from the two read-only
+  # jobs above — keep it that way: a step that needs a third-party action or
+  # cargo belongs in one of those.
+  github-release:
+    name: GitHub Release
+    runs-on: ubuntu-latest
+    needs: [resolve, test-report, image]
+    timeout-minutes: 15
+    permissions:
+      contents: write   # gh release create + asset upload
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+          persist-credentials: false
+          fetch-depth: 0   # needed to prove the tag is on main
+
+      # The tag ruleset admits only the release app, so a hand-pushed tag is
+      # refused at the server. This check stays as the second line: the dispatch
+      # entry point takes a tag name as input, and a Release — and prepare-dev
+      # below — must never describe a commit that did not pass a release gate.
+      #
+      # The commit under test is the checkout's HEAD, i.e. the tag's commit.
+      # github.sha would be the branch a dispatch was started from, which is
+      # always on main and would make the check vacuous.
+      - name: Refuse tags that are not on main
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$(git rev-parse HEAD)" FETCH_HEAD; then
+            echo "::error::tag $TAG does not point at a commit on main"
+            exit 1
+          fi
+          echo "OK: $TAG is on main"
+
+      # continue-on-error for the same reason the build step above is
+      # best-effort: when no report was produced there is no artefact to fetch,
+      # and that must not withhold a Release whose tests passed.
+      - name: Download the test report
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-report
+
+      # Same reasoning: a missing SBOM is a warning in the image job already.
+      - name: Download the SBOM
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DH_REPO: ${{ vars.DOCKERHUB_USERNAME }}/huginn
           GHCR_REPO: ghcr.io/${{ github.repository_owner }}/huginn
           V: ${{ needs.resolve.outputs.version }}
-          DIGEST: ${{ steps.image.outputs.digest }}
+          DIGEST: ${{ needs.image.outputs.digest }}
         run: |
           echo "Releasing v$V"
 
@@ -349,42 +425,14 @@ jobs:
             gh release create "v$V" --title "v$V" --notes-file notes.md
           fi
 
-          # Attach (or refresh, on a re-run) the full test report, when one was
-          # produced.
+          # Attach (or refresh, on a re-run) the full test report and the SBOM,
+          # each when one was produced. Their absence is already a warning in
+          # the job that should have made them.
           if [ -s test-report.md ]; then
             gh release upload "v$V" test-report.md --clobber
           fi
-
-      # ── SBOM for the published image ──────────────────────────────────────
-      # ci.yml already produced one per architecture from the build artefact and
-      # kept it for 90 days. This one is generated from the *published* image, so
-      # the file attached to a release describes what someone actually pulls, and
-      # outlives the CI artefact's retention.
-      #
-      # By digest, not by `:x.y.z`. An SBOM is believed — it is the document
-      # people reach for when asked what shipped — so it must name bytes rather
-      # than a mutable pointer to them. At v0.3.0 the pointer moved while this
-      # workflow was running, which is the whole reason the digest is verified
-      # above.
-      - name: Generate SBOM for the released image
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: image
-          image-ref: ${{ vars.DOCKERHUB_USERNAME }}/huginn@${{ steps.image.outputs.digest }}
-          format: cyclonedx
-          output: sbom.cdx.json
-          exit-code: "0"
-
-      - name: Attach the SBOM
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          V: ${{ needs.resolve.outputs.version }}
-        run: |
-          if [ -s sbom.cdx.json ]; then
-            mv sbom.cdx.json "huginn-${V}.cdx.json"
+          if [ -s "huginn-${V}.cdx.json" ]; then
             gh release upload "v$V" "huginn-${V}.cdx.json" --clobber
-          else
-            echo "::warning::no SBOM was produced for v$V"
           fi
 
   # ── Reopen the changelog for the next cycle, on dev, via an auto-merge PR ──
