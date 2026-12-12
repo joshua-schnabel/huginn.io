@@ -18,7 +18,7 @@ probes:          # List of probes (required)
 | `url` | string | ✅ | — | InfluxDB base URL |
 | `org` | string | ✅ | — | InfluxDB organisation |
 | `bucket` | string | ✅ | — | Target bucket |
-| `token_file` | string | — | `/run/secrets/influx_token` | Path to file containing the token. The default matches the Docker-secret mount path; the file must exist **and be non-empty** at startup, otherwise huginn refuses to start |
+| `token_file` | string | — | `/run/secrets/influx_token` | Path to file containing the token. The default matches the Docker-secret mount path; the file must exist **and be non-empty** at startup, otherwise huginn refuses to start. Surrounding whitespace is trimmed; a control character left inside the token (anything below 0x20 except tab, or 0x7F — e.g. a second line) also stops startup, because the token travels in an HTTP header that cannot carry one |
 | `batch_size` | int | — | `10` | Write when this many points are buffered. Must be > 0 |
 | `batch_timeout_ms` | int | — | `1000` | Write after this many ms even if batch is not full |
 | `max_buffered_bytes` | int | — | `8388608` | Memory ceiling for batches waiting while InfluxDB is unreachable (8 MiB ≈ 35k–55k results) |
@@ -88,7 +88,7 @@ is rejected at load.
 | `enabled` | bool | `false` | Enable the Prometheus `/metrics` listener |
 | `bind` | string | `127.0.0.1` | Listening address (IP, not a hostname) |
 | `port` | int | `9464` | Listening port (9464 is the conventional exporter port) |
-| `api_key_file` | string | — | Optional path to a file containing an API key. When set, scrapes must send `Authorization: Bearer <key>`. Path only — the key value never goes into YAML or ENV (same policy as `influx.token_file`). A configured-but-missing or empty file stops startup rather than serving unauthenticated |
+| `api_key_file` | string | — | Optional path to a file containing an API key. When set, scrapes must send `Authorization: Bearer <key>`. Path only — the key value never goes into YAML or ENV (same policy as `influx.token_file`). A configured-but-missing or empty file stops startup rather than serving unauthenticated, and so does a control character inside the key, by the same rule as `influx.token_file` |
 
 Serves `GET /metrics` in the Prometheus text format, independently of the debug
 UI — either can be enabled without the other (but not both on the same

@@ -133,21 +133,64 @@ impl InfluxConfig {
     /// that looks healthy while discarding every measurement it takes. Same
     /// fail-closed rule as [`MetricsConfig::read_api_key`].
     pub fn read_token(&self) -> Result<String> {
-        let token = std::fs::read_to_string(&self.token_file)
-            .map(|s| s.trim().to_string())
-            .map_err(|e| HuginError::Secret {
-                path: self.token_file.clone(),
-                message: e.to_string(),
-            })?;
-        warn_if_readable_by_others(self.token_file.as_str());
-        if token.is_empty() {
-            return Err(HuginError::Secret {
-                path: self.token_file.clone(),
-                message: "InfluxDB token file is empty".into(),
-            });
-        }
-        Ok(token)
+        read_secret_file(&self.token_file, "InfluxDB token")
     }
+}
+
+/// Read a secret file: trimmed, non-empty, and usable in an HTTP header.
+///
+/// Shared by both secrets so the rules cannot drift apart. Surrounding
+/// whitespace is trimmed, which keeps a trailing newline (or CRLF) harmless.
+/// An empty result is an error rather than an empty secret.
+///
+/// A control byte left *inside* the value is an error too. Both secrets travel
+/// in an `Authorization` header, and a header value may not carry one: reqwest
+/// refuses to build the InfluxDB request, which the writer then retries as a
+/// transport error until the queue fills and evicts; and `/metrics` compares
+/// against `HeaderValue::to_str()`, which no client can make match, so it
+/// answers 401 forever. Either way the cause surfaced long after startup and
+/// far from the file. The check rejects exactly the bytes a header value can
+/// never hold — 0x00–0x1F except tab, and 0x7F — and nothing a working
+/// secret could contain today, so no config that runs now stops loading.
+///
+/// The error names the path, the position and the offending control byte,
+/// never any part of the value around it: the byte is a control code, not
+/// secret material, and it is what tells a CR from a NUL.
+fn read_secret_file(path: &str, what: &str) -> Result<String> {
+    let value = std::fs::read_to_string(path)
+        .map(|s| s.trim().to_string())
+        .map_err(|e| HuginError::Secret {
+            path: path.to_string(),
+            message: e.to_string(),
+        })?;
+    warn_if_readable_by_others(path);
+    if value.is_empty() {
+        return Err(HuginError::Secret {
+            path: path.to_string(),
+            message: format!("{what} file is empty"),
+        });
+    }
+    if let Some((position, byte)) = first_header_illegal_byte(&value) {
+        return Err(HuginError::Secret {
+            path: path.to_string(),
+            message: format!(
+                "{what} file contains control byte 0x{byte:02x} at byte {position}; \
+                 a secret must be one line without control characters"
+            ),
+        });
+    }
+    Ok(value)
+}
+
+/// The first byte an HTTP header value may not carry, with its offset.
+///
+/// RFC 9110 field values allow visible ASCII, space, tab and obs-text
+/// (0x80–0xFF); what is left is the C0 controls other than tab, and DEL.
+fn first_header_illegal_byte(value: &str) -> Option<(usize, u8)> {
+    value
+        .bytes()
+        .enumerate()
+        .find(|&(_, b)| (b < 0x20 && b != b'\t') || b == 0x7f)
 }
 
 /// Warn when a secret file is readable by anyone but its owner.
@@ -273,20 +316,7 @@ impl MetricsConfig {
         let Some(path) = &self.api_key_file else {
             return Ok(None);
         };
-        let key = std::fs::read_to_string(path)
-            .map(|s| s.trim().to_string())
-            .map_err(|e| HuginError::Secret {
-                path: path.clone(),
-                message: e.to_string(),
-            })?;
-        warn_if_readable_by_others(path.as_str());
-        if key.is_empty() {
-            return Err(HuginError::Secret {
-                path: path.clone(),
-                message: "metrics API key file is empty".into(),
-            });
-        }
-        Ok(Some(key))
+        read_secret_file(path, "metrics API key").map(Some)
     }
 }
 
@@ -2127,6 +2157,85 @@ probes:
                 err.to_string().contains("empty"),
                 "the error must name the cause: {err}"
             );
+        }
+    }
+
+    /// Audit pass 2, hint 6: a control byte inside a secret can never travel in
+    /// an `Authorization` header, so it is refused at startup instead of after
+    /// the queue has filled (InfluxDB) or as a 401 on every scrape (metrics).
+    #[test]
+    fn secrets_with_an_interior_control_byte_are_refused_at_startup() {
+        for (content, byte, position) in [
+            ("tok\ren", "0x0d", 3),
+            ("tok\0en", "0x00", 3),
+            ("tok\x1b[31men", "0x1b", 3),
+            ("tok\x7fen", "0x7f", 3),
+            ("first\nsecond\n", "0x0a", 5),
+        ] {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            std::fs::write(file.path(), content).unwrap();
+            let path = file.path().to_string_lossy().into_owned();
+
+            let mut cfg: AppConfig = serde_yaml_ng::from_str(MINIMAL_YAML).unwrap();
+            cfg.influx.token_file = path.clone();
+            let metrics = MetricsConfig {
+                api_key_file: Some(path.clone()),
+                ..Default::default()
+            };
+
+            for err in [
+                cfg.influx.read_token().expect_err("token must be refused"),
+                metrics.read_api_key().expect_err("API key must be refused"),
+            ] {
+                let msg = err.to_string();
+                assert!(msg.contains(&path), "names the path: {msg}");
+                assert!(msg.contains(byte), "names the byte: {msg}");
+                assert!(
+                    msg.contains(&format!("at byte {position}")),
+                    "names the position: {msg}"
+                );
+            }
+        }
+    }
+
+    /// The error must not echo the secret: ADR-0002, and AGENTS.md §9.
+    #[test]
+    fn a_refused_secret_is_not_echoed_in_the_error() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), "visiblepart\rhiddenpart").unwrap();
+        let mut cfg: AppConfig = serde_yaml_ng::from_str(MINIMAL_YAML).unwrap();
+        cfg.influx.token_file = file.path().to_string_lossy().into_owned();
+
+        let msg = cfg.influx.read_token().unwrap_err().to_string();
+        assert!(!msg.contains("visiblepart"), "leaks the value: {msg}");
+        assert!(!msg.contains("hiddenpart"), "leaks the value: {msg}");
+    }
+
+    /// The check must refuse only what could never work. Every value below is
+    /// a legal header value that a working deployment could hold today, and
+    /// versioning.md promises that a config that loads keeps loading on 1.x.
+    #[test]
+    fn secrets_that_are_legal_header_values_still_load() {
+        for (content, expected) in [
+            ("token\r\n", "token"),
+            ("token\n", "token"),
+            ("two words", "two words"),
+            ("tab\tinside", "tab\tinside"),
+            ("user:pässwört", "user:pässwört"),
+        ] {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            std::fs::write(file.path(), content).unwrap();
+            let path = file.path().to_string_lossy().into_owned();
+
+            let mut cfg: AppConfig = serde_yaml_ng::from_str(MINIMAL_YAML).unwrap();
+            cfg.influx.token_file = path.clone();
+            assert_eq!(cfg.influx.read_token().unwrap(), expected);
+
+            let metrics = MetricsConfig {
+                api_key_file: Some(path),
+                ..Default::default()
+            };
+            assert_eq!(metrics.read_api_key().unwrap(), Some(expected.to_string()));
         }
     }
 

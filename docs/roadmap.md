@@ -66,18 +66,10 @@ Move both together, once reqwest offers aws-lc-rs as its default or rustls drops
 **Bump the two scanner images by hand.** The actionlint and Semgrep images in
 `security.yml` are pinned by digest, and Dependabot does not update `container:`
 or `docker run` references (`dependabot.yml` says why), so nothing proposes a
-new version. Neither pin has moved since 2026-08-07. Semgrep's rules are fetched
-at scan time, so an old image still scans with current rules; actionlint's
-checks are in the image.
-
-**What the second audit left that is not a finding.** Its five findings are all
-fixed — [`security-audit.md`](security-audit.md#pass-2) has the status of each.
-What remains are its hardening suggestions, none of them a known weakness:
-
-- **Validate secret files as legal HTTP header values at load**, so a token with
-  a control byte is refused at startup rather than after the queue has filled.
-- **Narrow `allowed_actions`** from `all`, now that `sha_pinning_required` holds
-  the pinning.
+new version. Last checked on 2026-12-12: Semgrep moved to the release `latest`
+pointed at, actionlint was already current. Semgrep's rules are fetched at scan
+time, so an old image still scans with current rules; actionlint's checks are in
+the image. Check again quarterly; the comment at the Semgrep pin says how.
 
 ## Not planned
 

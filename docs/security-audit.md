@@ -74,7 +74,7 @@ listeners.
 | [F-07](#f-07) | Low | `huginn-web`, `huginn-influx` | Control characters in operator-supplied probe names reach console, Prometheus labels and InfluxDB tags raw **[shipped]** | **Fixed** (#94) — escaped at config load; rejecting them waits for the next major |
 | [F-08](#f-08) | Low | `docker-compose.integration.yml` | The integration suite exercises the container **unhardened**, so no gate protects the hardening that ships **[shipped]** | **Fixed** (#97) — the integration stack carries the shipped hardening, and the suite asserts it from `docker inspect` |
 | [F-09](#f-09) | Low | `huginn-web` | The connection cap trades memory exhaustion for denial of service on the flooded listener, and the residual is undocumented **[shipped]** | **Fixed** (#99) — header deadline cut from 10 s to 3 s; the residual is R7 in [`risks.md`](risks.md) |
-| [F-10](#f-10) | Low | repository settings | Nothing enforces SHA-pinning of actions; it is held by hand | **Fixed** — `sha_pinning_required` is on; `allowed_actions` is still `all` |
+| [F-10](#f-10) | Low | repository settings | Nothing enforces SHA-pinning of actions; it is held by hand | **Fixed** — `sha_pinning_required` is on, and `allowed_actions` is `selected`: GitHub's own actions plus a named list ([`ci-cd.md`](ci-cd.md)) |
 | [F-11](#f-11) | Low | `ci.yml` | The `publish` job's security comment is false — third-party actions do run between the credentialed checkout and the tag push | **Fixed** (#99) — `publish` checks out without credentials and takes the write token only for the tag push |
 
 **No CRITICAL or HIGH finding was identified.** Neither did pass 1; that is a
@@ -375,17 +375,24 @@ In rough priority order.
    safely display is a name worth refusing (F-07).
 2. **Give the integration stack the hardening the shipped stack has**, so the
    suite tests what ships (F-08).
-3. **Turn on `sha_pinning_required`** in the repository's Actions settings, and
-   consider narrowing `allowed_actions` (F-10).
+3. ~~**Turn on `sha_pinning_required`** in the repository's Actions settings, and
+   consider narrowing `allowed_actions` (F-10).~~ — **done**, both. GitHub's
+   own actions plus a named list of nine; [`ci-cd.md`](ci-cd.md) has it and
+   why `aquasecurity/setup-trivy` is on it without appearing in any workflow.
 4. **Correct or remove the `publish` comment**, or better, set
    `persist-credentials: false` there too and hand the token only to the final
    `git push` step — which would make the claim true instead of documenting that
    it is not (F-11).
 5. **Decide on F-09** and record the outcome, either as an accepted risk in
    [`risks.md`](risks.md) or as a change.
-6. **Validate secret files as legal HTTP header values at load**, so a token
+6. ~~**Validate secret files as legal HTTP header values at load**, so a token
    containing a control byte is refused at startup rather than after the queue
-   has filled. Nothing is lost silently today, so this is hardening, not a fix.
+   has filled. Nothing is lost silently today, so this is hardening, not a fix.~~
+   — **done**. Both secret files share one reader that refuses the bytes a
+   header value can never carry (C0 controls except tab, and DEL), naming path,
+   byte and offset but no part of the value. Deliberately not stricter: a
+   space or a non-ASCII byte is a legal header value a working deployment may
+   hold today.
 7. **Turn off "Allow GitHub Actions to create and approve pull requests"**
    (`can_approve_pull_request_reviews: true`). It grants nothing today, because
    the rulesets require zero approving reviews — which is exactly why removing it
