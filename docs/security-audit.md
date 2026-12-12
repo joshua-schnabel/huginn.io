@@ -385,9 +385,14 @@ In rough priority order.
    it is not (F-11).
 5. **Decide on F-09** and record the outcome, either as an accepted risk in
    [`risks.md`](risks.md) or as a change.
-6. **Validate secret files as legal HTTP header values at load**, so a token
+6. ~~**Validate secret files as legal HTTP header values at load**, so a token
    containing a control byte is refused at startup rather than after the queue
-   has filled. Nothing is lost silently today, so this is hardening, not a fix.
+   has filled. Nothing is lost silently today, so this is hardening, not a fix.~~
+   — **done**. Both secret files share one reader that refuses the bytes a
+   header value can never carry (C0 controls except tab, and DEL), naming path,
+   byte and offset but no part of the value. Deliberately not stricter: a
+   space or a non-ASCII byte is a legal header value a working deployment may
+   hold today.
 7. **Turn off "Allow GitHub Actions to create and approve pull requests"**
    (`can_approve_pull_request_reviews: true`). It grants nothing today, because
    the rulesets require zero approving reviews — which is exactly why removing it
