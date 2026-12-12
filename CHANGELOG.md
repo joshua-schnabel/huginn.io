@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-12
+
 ### Security
 
 - **No credential in the release pipeline acts as the maintainer any more.** The release PR from `release-dispatch.yml` and the housekeeping PR from `release.yml`'s `prepare-dev` were the last two uses of `RELEASE_PAT`, a personal access token that can do whatever its owner can. Both now push and open their PR with a one-hour token of the release GitHub App, the same one that already pushes the release tag, minted right before the step that uses it with `contents: write` and `pull-requests: write` only. The checkouts no longer carry a credential: git gets the token through `gh auth setup-git`, so it stays in the environment rather than in `.git/config`, and the jobs' own `GITHUB_TOKEN` drops to `contents: read`. An app's PR starts CI just as the PAT's did. There is no fallback to `GITHUB_TOKEN`: without the app the job fails instead of opening a PR whose checks never start. `RELEASE_PAT` can be revoked once a release has gone through this way.
@@ -253,7 +255,8 @@ Fixes the tail of the release path. huginn's own code is untouched — the image
 - Documentation: `README.md`, `docs/getting-started.md`, `docs/configuration.md`, `docs/influxdb.md`, `docs/security.md`, `docs/troubleshooting.md`
 - `CONTRIBUTING.md` with branching workflow, PR process, Conventional Commits, release process
 
-[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.2...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.3...HEAD
+[1.1.3]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.3
 [1.1.2]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.2
 [1.1.1]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.1
 [1.1.0]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.0
