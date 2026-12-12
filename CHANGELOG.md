@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.1.4] - 2026-12-12
 
 ### Changed
 
@@ -264,7 +264,8 @@ Fixes the tail of the release path. huginn's own code is untouched — the image
 - Documentation: `README.md`, `docs/getting-started.md`, `docs/configuration.md`, `docs/influxdb.md`, `docs/security.md`, `docs/troubleshooting.md`
 - `CONTRIBUTING.md` with branching workflow, PR process, Conventional Commits, release process
 
-[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.3...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.4...HEAD
+[1.1.4]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.4
 [1.1.3]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.3
 [1.1.2]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.2
 [1.1.1]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.1
