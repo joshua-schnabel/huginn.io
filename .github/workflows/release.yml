@@ -440,7 +440,7 @@ jobs:
     name: Prepare dev for next cycle
     runs-on: ubuntu-latest
     needs: [resolve, github-release]
-    # The release app's key and the GPG key come from the `release` environment
+    # The release app's key comes from the `release` environment
     # (`main` and `v*.*.*` tags). A tag push runs the workflow file from the
     # tagged commit; the tag ruleset is what keeps that safe, by letting only
     # the release app create `v*` tags. docs/ci-cd.md, "Where the secrets live".
@@ -458,87 +458,27 @@ jobs:
           persist-credentials: false
 
       # ── Commit signing ────────────────────────────────────────────────────
-      # `dev` and `main` both carry a `required_signatures` rule, so a commit
-      # this job creates with the runner's default identity is rejected at merge
-      # time — the pull request opens, every check goes green, and the merge
-      # button stays blocked with nothing failing. That is what happened after
-      # v0.2.1.
-      #
-      # The identity is read out of the key rather than hard-coded: GitHub marks
-      # a signature "Verified" only when the commit's author email matches a UID
-      # on the signing key *and* a verified email on the account that owns it.
-      # Hard-coding `github-actions[bot]` next to a personal key produces a valid
-      # signature that GitHub still shows as unverified.
-      - name: Import the commit signing key
-        env:
-          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
-          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+      # `dev` and `main` both carry a `required_signatures` rule; an unsigned
+      # commit opens a PR whose checks go green and whose merge button stays
+      # blocked with nothing failing (v0.2.1). The back-merge and the
+      # housekeeping commit are made locally, unsigned, under a placeholder
+      # identity, and scripts/push-signed.sh recreates both through the Git
+      # database API — the merge with both parents — where GitHub signs them
+      # as the release app. Until 2026-12 they were signed with a GPG key
+      # registered on the maintainer's account.
+      - name: Set a local commit identity
         run: |
-          if [ -z "${GPG_PRIVATE_KEY:-}" ]; then
-            echo "::error::GPG_PRIVATE_KEY is not set. The commit would be unsigned and the branch ruleset requires signatures — see docs/ci-cd.md."
-            exit 1
-          fi
-          printenv GPG_PRIVATE_KEY | gpg --batch --quiet --import
-
-          KEYID="$(gpg --list-secret-keys --with-colons | awk -F: '/^sec:/ {print $5; exit}')"
-          UIDSTR="$(gpg --list-secret-keys --with-colons "$KEYID" | awk -F: '/^uid:/ {print $10; exit}')"
-          # `Name <email>` is a convention, not a guarantee — a GPG UID may be
-          # a bare string. Splitting one of those leaves NAME and EMAIL both
-          # equal to the whole UID, which is non-empty and so passes a naive
-          # emptiness check; the commit is then authored by something that is
-          # not an address, and GitHub labels it Unverified with no obvious
-          # cause. The keyring this was set up from held exactly such a key.
-          case "$UIDSTR" in
-            *"<"*">"*) ;;
-            *) echo "::error::the signing key's first UID is '$UIDSTR' — it must be 'Name <email>'"; exit 1 ;;
-          esac
-          NAME="${UIDSTR%% <*}"
-          EMAIL="${UIDSTR##*<}"; EMAIL="${EMAIL%>}"
-          case "$EMAIL" in
-            *?@?*) ;;
-            *) echo "::error::'$EMAIL' is not an email address"; exit 1 ;;
-          esac
-          if [ -z "$NAME" ]; then
-            echo "::error::could not read a name from the signing key's UID"
-            exit 1
-          fi
-          echo "signing as $NAME <$EMAIL> with $KEYID"
-
-          # A passphrase is optional — a key generated for CI normally has none.
-          # When there is one it goes through a 0600 file, never argv:
-          # /proc/<pid>/cmdline is readable by every process on the runner, which
-          # is the same rule the registry credentials in ci.yml follow.
-          if [ -n "${GPG_PASSPHRASE:-}" ]; then
-            umask 077
-            printenv GPG_PASSPHRASE > "$RUNNER_TEMP/gpg-pass"
-            {
-              echo '#!/usr/bin/env bash'
-              echo "exec gpg --batch --pinentry-mode loopback --passphrase-file \"$RUNNER_TEMP/gpg-pass\" \"\$@\""
-            } > "$RUNNER_TEMP/gpg-wrap"
-            chmod +x "$RUNNER_TEMP/gpg-wrap"
-            git config gpg.program "$RUNNER_TEMP/gpg-wrap"
-          fi
-
-          git config user.name "$NAME"
-          git config user.email "$EMAIL"
-          git config user.signingkey "$KEYID"
-          git config commit.gpgsign true
-          # Sign once now, before anything depends on it. A key with a
-          # passphrase and no GPG_PASSPHRASE imports cleanly and fails only at
-          # the first commit, as "Inappropriate ioctl for device" — after
-          # v1.1.0 that surfaced inside the merge below and was reported as a
-          # conflict. Through the same program git will use, so the wrapper is
-          # what gets tested.
-          if ! printf 'signing test\n' | "$(git config --get gpg.program || echo gpg)" --batch --local-user "$KEYID" --clearsign > /dev/null; then
-            echo "::error::the signing key imported but cannot sign. If it has a passphrase, GPG_PASSPHRASE must be set in the 'release' environment, and must be the right one — see docs/ci-cd.md."
-            exit 1
-          fi
+          # Never published: push-signed.sh sends no author or committer, so
+          # GitHub records the app. This only lets `git merge` and
+          # `git commit` run.
+          git config user.name "huginn-release (local)"
+          git config user.email "release@localhost.invalid"
 
       # The release app's token, minted here and not earlier: from this point
-      # only this repository's own script runs until the push and the PR, no
-      # third-party action. The checkout above holds no credential. An app
-      # rather than RELEASE_PAT, which acted as the maintainer; an app token,
-      # unlike GITHUB_TOKEN, makes the pushed branch and the PR start ci.yml.
+      # only this repository's own scripts run until the commits and the PR, no
+      # third-party action. The checkout above holds no credential, and git
+      # never gets the token — the commits go through the API. An app token,
+      # unlike GITHUB_TOKEN, makes the branch and the PR start ci.yml.
       # The action's post step revokes the token when the job ends.
       - name: Mint a one-hour app token
         id: app
@@ -556,10 +496,6 @@ jobs:
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
           V: ${{ needs.resolve.outputs.version }}
         run: |
-          # git pushes through gh's credential helper, which reads GH_TOKEN
-          # from the environment: the token never lands in .git/config and
-          # never in argv.
-          gh auth setup-git --hostname github.com
           DATE=$(date +%F)
           BR="release/prepare-after-v${V}"
           git switch -c "$BR"
@@ -584,10 +520,10 @@ jobs:
           # and says what to do. The release itself is complete by this point;
           # only the back-merge is outstanding.
           if ! git merge --no-ff --no-edit origin/main; then
-            # Only unmerged paths make it a conflict. Anything else — the
-            # merge commit failing to sign, say — is a different problem with
-            # a different fix, and calling it a conflict sends whoever reads
-            # it looking for changes that are not there.
+            # Only unmerged paths make it a conflict. Anything else is a
+            # different problem with a different fix, and calling it a
+            # conflict sends whoever reads it looking for changes that are
+            # not there.
             CONFLICTS="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
             git merge --abort || true
             if [ -n "$CONFLICTS" ]; then
@@ -644,7 +580,10 @@ jobs:
 
           git add CHANGELOG.md Cargo.toml Cargo.lock
           git commit -m "chore: reopen changelog and bump version after v${V}"
-          git push -f origin "$BR"
+          # Both local commits — the back-merge and this one — are recreated
+          # through the API, so GitHub signs them as the app; then the branch
+          # is created (or moved) to the result.
+          bash scripts/push-signed.sh "$BR"
 
           if [ "$(gh pr list --head "$BR" --base dev --json number --jq length)" = "0" ]; then
             # The branch is pushed either way, so the work is never lost.

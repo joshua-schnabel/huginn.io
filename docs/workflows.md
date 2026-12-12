@@ -380,9 +380,10 @@ via `workflow_dispatch` with an existing tag.
    **auto-merging PR into `dev`** (merge commit, for the ancestry) that reopens
    a fresh `## [Unreleased]` through `scripts/reopen-changelog.sh`, repoints the
    compare links, and bumps the workspace version through
-   `scripts/set-workspace-version.sh`. It test-signs right after importing the
-   key, so a missing or wrong `GPG_PASSPHRASE` fails there with a message naming
-   it. It pushes only to a `release/*` branch, which `auto-pr.yml` ignores.
+   `scripts/set-workspace-version.sh`. Both commits — the back-merge and the
+   housekeeping — are made locally and recreated through the Git database API
+   by `scripts/push-signed.sh`, so GitHub signs them as the release app. It
+   writes only to a `release/*` branch, which `auto-pr.yml` ignores.
 
 **Gotchas**
 
@@ -422,9 +423,11 @@ it checks `dev` out — but its job takes the `release` environment, which admit
 - Stamps the changelog and the workspace version, then opens an auto-merging PR
   into `main` with `--merge`, not `--squash` — `dev → main` is the one place this
   repository keeps history.
-- The push and the PR use a one-hour token of the release app, minted just
-  before the step that uses it; the checkout carries no credential. Without the
-  app the job fails before anything is pushed.
+- The commit, the branch and the PR use a one-hour token of the release app,
+  minted just before the step that uses it; the checkout carries no credential.
+  The commit is made locally and recreated through the Git database API by
+  `scripts/push-signed.sh`, so GitHub signs it as the app. Without the app the
+  job fails before anything is pushed.
 
 From the merge on, the normal path takes over. It is an entry point, not a second
 release path: it produces the same PR the manual flow does, and every gate still
