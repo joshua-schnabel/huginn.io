@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.4] - 2026-12-12
+
 ### Changed
 
 - **The Semgrep scanner image is current again.** `security.yml` pins `semgrep/semgrep` by tag and digest, and Dependabot does not update `container:` references, so the pin had not moved since 2026-08-07 and sat sixteen minor releases behind. It now points at the release `latest` pointed to on 2026-12-12, pinned to the digest of its multi-arch index, verified against the registry. Semgrep's rules are fetched at scan time, so the scan's rules were current all along; what moves is the engine that runs them. actionlint, the other hand-pinned image, was already on its latest release. A comment at the pin says how to bump it, and `docs/roadmap.md` records the date.
@@ -264,7 +266,8 @@ Fixes the tail of the release path. huginn's own code is untouched — the image
 - Documentation: `README.md`, `docs/getting-started.md`, `docs/configuration.md`, `docs/influxdb.md`, `docs/security.md`, `docs/troubleshooting.md`
 - `CONTRIBUTING.md` with branching workflow, PR process, Conventional Commits, release process
 
-[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.3...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.4...HEAD
+[1.1.4]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.4
 [1.1.3]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.3
 [1.1.2]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.2
 [1.1.1]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.1
