@@ -73,18 +73,6 @@ recorded as a pass in [`security-audit.md`](security-audit.md); an item that is
 fixed leaves this list, and its CHANGELOG entry carries the reasoning — the
 SBOM moving out of `release.yml`'s `github-release` was the first.
 
-**Stop signing as the maintainer.** `release-dispatch.yml` and `prepare-dev`
-sign their commits with `GPG_PRIVATE_KEY`, a key registered on the maintainer's
-account: the release and housekeeping commits are authored, committed and
-verified under that account. With `RELEASE_PAT` gone it is the last credential in the
-pipeline that acts as a person, and whoever reads it out of `release` can
-produce verified commits under that name anywhere on GitHub. Create the commits
-through the Git database API with the release app's token instead, the way
-`lockfile-maintenance.yml` already does — GitHub then signs them as the app —
-and delete both GPG secrets. `prepare-dev` is the harder half, because it
-carries a merge commit. `AGENTS.md` §6 says no credential in the pipeline acts
-as the maintainer; that sentence becomes true when this is done.
-
 **Make a published image verifiable.** Docker Hub tags can be overwritten, and
 `DOCKERHUB_TOKEN` is reachable from `dev` as well as `main`. The only anchor is
 the digest in the tag's annotation and in the release notes, and a GitHub
