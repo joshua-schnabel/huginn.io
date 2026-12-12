@@ -7,16 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Security
-
-- **A secret file with a control character inside the value stops startup.** `influx.token_file` and `metrics.api_key_file` were trimmed and checked for emptiness only, so a token with a second line, a stray carriage return or a pasted escape sequence loaded fine and failed later, far from its cause: reqwest refused the `Authorization` header, the writer retried that as a transport error until the queue filled and evicted, and `/metrics` answered 401 to every scrape because no client can send such a key. Both files now go through one shared reader that also refuses the bytes an HTTP header value can never carry — C0 controls except tab, and DEL — and names the path, the byte and its offset, never any part of the value. The rule is deliberately no stricter than that: a space or a non-ASCII byte is a legal header value, so a secret that works today keeps working. Recommendation 6 of the second security audit.
-
 ### Changed
 
 - **The Semgrep scanner image is current again.** `security.yml` pins `semgrep/semgrep` by tag and digest, and Dependabot does not update `container:` references, so the pin had not moved since 2026-08-07 and sat sixteen minor releases behind. It now points at the release `latest` pointed to on 2026-12-12, pinned to the digest of its multi-arch index, verified against the registry. Semgrep's rules are fetched at scan time, so the scan's rules were current all along; what moves is the engine that runs them. actionlint, the other hand-pinned image, was already on its latest release. A comment at the pin says how to bump it, and `docs/roadmap.md` records the date.
 
 ### Security
 
+- **A secret file with a control character inside the value stops startup.** `influx.token_file` and `metrics.api_key_file` were trimmed and checked for emptiness only, so a token with a second line, a stray carriage return or a pasted escape sequence loaded fine and failed later, far from its cause: reqwest refused the `Authorization` header, the writer retried that as a transport error until the queue filled and evicted, and `/metrics` answered 401 to every scrape because no client can send such a key. Both files now go through one shared reader that also refuses the bytes an HTTP header value can never carry — C0 controls except tab, and DEL — and names the path, the byte and its offset, never any part of the value. The rule is deliberately no stricter than that: a space or a non-ASCII byte is a legal header value, so a secret that works today keeps working. Recommendation 6 of the second security audit.
 - **Only the actions the workflows use may run.** The repository allowed every public action, so a workflow edit naming a new one would have run it; SHA pinning fixes which commit runs, not whose code it is. The Actions permissions now admit GitHub's own actions and a named list of nine third-party ones, including `aquasecurity/setup-trivy`, which no workflow names because `trivy-action` calls it internally — leaving it out fails every Trivy scan. Every version of a listed action is admitted, so Dependabot's bumps are unaffected; a new action needs an entry. `docs/ci-cd.md` has the list. Recommendation 3 of the second security audit, now complete.
 
 ## [1.1.3] - 2026-12-12
