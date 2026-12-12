@@ -329,7 +329,7 @@ fn backoff_delay(initial: Duration, max: Duration, attempt: u32) -> Duration {
 
 /// Build an InfluxDB line-protocol string from a ProbeResult.
 pub fn to_line_protocol(r: &ProbeResult) -> String {
-    let ts_ms = r.timestamp.timestamp_millis();
+    let ts_ms = r.timestamp.unix_timestamp() * 1_000 + i64::from(r.timestamp.millisecond());
     let up_val = if r.up { 1i64 } else { 0i64 };
 
     let mut line = format!(
@@ -402,7 +402,6 @@ fn urlencode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
     use huginn_core::types::ProbeResult;
     use std::io::Write as _;
     use wiremock::matchers::{header_exists, method, path};
@@ -417,7 +416,8 @@ mod tests {
             response_ms: 42.123,
             status_code: if up { Some(200) } else { None },
             error: if up { None } else { Some("timeout".into()) },
-            timestamp: chrono::Utc.with_ymd_and_hms(2024, 1, 15, 10, 0, 0).unwrap(),
+            // 2024-01-15T10:00:00Z
+            timestamp: time::OffsetDateTime::from_unix_timestamp(1_705_312_800).unwrap(),
             metrics: Default::default(),
         }
     }

@@ -49,13 +49,6 @@ not rebuilt by the first expiry. Either a rebuilt base image has landed by then
 runtime moves to a base without OpenSSL, which removes this whole class of alert
 rather than this one.
 
-**Move off `chrono`.** RustSec declares it unmaintained (RUSTSEC-2026-0543),
-with no vulnerability known; `deny.toml` suppresses it until 2027-03-31 with
-the reachability argument. `time` is already in the tree under x509-parser, so
-switching adds no crate — but it changes how `ProbeResult::timestamp`
-serialises and how the console reads the local offset, and the JSON output is
-part of the stable surface ([`versioning.md`](versioning.md)).
-
 **Follow rustls off *ring*.** rustls deprecated `ring::default_provider()` for
 lacking post-quantum key exchange; the TLS probe still uses it, behind one
 `#[expect(deprecated)]` in `tls.rs`, because reqwest calls the same function

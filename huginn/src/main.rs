@@ -2,7 +2,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
-use chrono::Local;
 use clap::Parser;
 use colored::Colorize;
 use huginn_core::config::{AppConfig, LogFormat};
@@ -484,7 +483,17 @@ fn print_result(r: &ProbeResult, json: bool) {
         return;
     }
 
-    let ts = Local::now().format("%Y-%m-%d %H:%M:%S");
+    // UTC, marked as such. The local offset would need `time`'s `local-offset`,
+    // which refuses to read it once a second thread exists on Unix — so under
+    // tokio, always — and a container runs in UTC anyway.
+    let now = time::OffsetDateTime::now_utc();
+    let ts = format!(
+        "{} {:02}:{:02}:{:02}Z",
+        now.date(),
+        now.hour(),
+        now.minute(),
+        now.second()
+    );
     let status = if r.up {
         "✅".green().bold()
     } else {
