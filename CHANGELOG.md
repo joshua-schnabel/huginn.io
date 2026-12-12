@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **A secret file with a control character inside the value stops startup.** `influx.token_file` and `metrics.api_key_file` were trimmed and checked for emptiness only, so a token with a second line, a stray carriage return or a pasted escape sequence loaded fine and failed later, far from its cause: reqwest refused the `Authorization` header, the writer retried that as a transport error until the queue filled and evicted, and `/metrics` answered 401 to every scrape because no client can send such a key. Both files now go through one shared reader that also refuses the bytes an HTTP header value can never carry — C0 controls except tab, and DEL — and names the path, the byte and its offset, never any part of the value. The rule is deliberately no stricter than that: a space or a non-ASCII byte is a legal header value, so a secret that works today keeps working. Recommendation 6 of the second security audit.
+
 ## [1.1.3] - 2026-12-12
 
 ### Security

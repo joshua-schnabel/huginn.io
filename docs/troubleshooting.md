@@ -9,6 +9,16 @@
 - In Docker Compose: verify the `secrets:` section and that `./secrets/influx_token.txt` exists on the host
 - Permissions: `chmod 600 secrets/influx_token.txt`
 
+## "… file contains control byte 0x0d at byte N"
+- The secret file holds a control character *inside* the value — a second line,
+  a stray carriage return, an escape sequence pasted with the token. Surrounding
+  whitespace and a trailing newline are trimmed and are fine.
+- The message names the byte (`0x0d` is a carriage return, `0x0a` a line feed)
+  and its offset, never the value. Rewrite the file as one line:
+  `printf '%s' "<token>" > secrets/influx_token.txt`.
+- Before this check, such a token started fine and then failed every write as a
+  transport error (InfluxDB) or every scrape with 401 (metrics).
+
 ## "InfluxDB write error: HTTP 401"
 - The token in the secret file is wrong or expired
 - Regenerate in InfluxDB UI → *Load Data → API Tokens*
