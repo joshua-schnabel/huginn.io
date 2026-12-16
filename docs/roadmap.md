@@ -81,6 +81,14 @@ defined by the pull request's own copy of the workflows, holding that key
 amounts to write access to `main`. Either split it into a tagging app and a
 pull-request app, or write the equivalence down in
 [`ci-cd.md`](ci-cd.md#where-the-secrets-live) as the decided trade.
+**Make a published image verifiable.** Docker Hub tags can be overwritten, and
+`DOCKERHUB_TOKEN` is reachable from `dev` as well as `main`. The only anchor is
+the digest in the tag's annotation and in the release notes, and a GitHub
+Release can be edited after the fact. Two steps: a build provenance attestation
+for the manifest digest in `publish`, and the repository's immutable-releases
+setting. The second needs `release.yml` to attach the test report and the SBOM
+before the release is published rather than after, or the uploads will be
+refused.
 
 **Split `lockfile-maintenance.yml` into two jobs.** Its comment relies on the
 app token being minted after `cargo update`, but ordering inside one job is not
