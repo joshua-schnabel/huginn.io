@@ -32,12 +32,6 @@ touches those surfaces.
 
 ## Next
 
-**Cut a release.** Everything above the topmost `## [x.y.z]` heading in
-[`CHANGELOG.md`](../CHANGELOG.md) is unreleased, and it carries the dependency
-updates that close the advisories `advisories.yml` reports against `main`. It is
-also the first release that has to prove the signed housekeeping commit: the
-last one failed at signing because the key's passphrase was not in `release`.
-
 **Decide the two base-image suppressions before they lapse on 2027-01-31.**
 `.trivyignore.yaml` suppresses CVE-2026-84782 (libssl3) and CVE-2026-136270
 (glibc) in the distroless base, with the reachability argument at each entry:
