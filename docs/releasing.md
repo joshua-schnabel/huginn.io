@@ -163,6 +163,9 @@ docker buildx imagetools inspect ghcr.io/joshua-schnabel/huginn:0.2.0
 git ls-remote --tags origin v0.2.0
 gh release view v0.2.0
 
+# The image carries build provenance from this repository:
+gh attestation verify oci://docker.io/<user>/huginn:0.2.0 --repo joshua-schnabel/huginn.io
+
 # The test report and the SBOM are attached:
 gh release download v0.2.0 --pattern test-report.md --output -
 gh release view v0.2.0 --json assets --jq '.assets[].name'

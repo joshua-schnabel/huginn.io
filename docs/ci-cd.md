@@ -52,6 +52,8 @@ release PR would silently revert it.
                                         ▼
              publish → manifest, ghcr mirror, staging cleanup
                                         ▼
+             attest → signed build provenance for the manifest digest
+                                        ▼
              tag → annotated git tag, pushed as the release app (main only)
                                         ▼
                               release.yml (Release + SBOM + housekeeping PR)
@@ -494,6 +496,28 @@ appears in no workflow** — `trivy-action` is a composite action that calls it
 other composite action, `dtolnay/rust-toolchain`, calls none; the rest run on
 Node and call none either. Check the result with
 `gh api repos/<owner>/huginn.io/actions/permissions/selected-actions`.
+
+**Enable immutable releases** (Settings → General → Releases). A published
+Release's assets and tag can then no longer be changed, and GitHub attaches a
+release attestation of its own. `release.yml` creates the Release as a draft,
+uploads the test report and the SBOM, and only then publishes it — publishing
+first and uploading after is what failed at v0.2.0, when this setting refused
+the SBOM. A re-run leaves a published Release alone; a mistake in one is fixed
+by the next version.
+
+**Verifying an image.** `ci.yml`'s `attest` job has GitHub sign SLSA build
+provenance for every manifest `publish` creates, `:dev` included, and `tag`
+waits for it. A Docker Hub tag can be overwritten by anyone holding
+`DOCKERHUB_TOKEN`; an image pushed that way has no provenance from this
+repository:
+
+```bash
+gh attestation verify oci://docker.io/<user>/huginn:<version> --repo joshua-schnabel/huginn.io
+```
+
+The attestation is keyed by digest, so the ghcr mirror verifies the same way.
+It is not pushed to the registry: that would need the registry credential in
+the job that holds `id-token: write`.
 
 **After the first publish**, set the `huginn` package in GitHub → Packages to
 **Public**; it defaults to private, and `docker pull ghcr.io/…` would need auth.

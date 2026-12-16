@@ -398,6 +398,12 @@ jobs:
               echo "Manifest digest: \`docker.io/${DH_REPO}@${DIGEST}\` — [all tags](https://hub.docker.com/r/${DH_REPO}/tags)"
               echo ""
               echo "Pull by digest to pin these exact bytes; the version tag is mutable."
+              echo ""
+              echo "Check that an image came from this repository's pipeline:"
+              echo ""
+              echo '```bash'
+              echo "gh attestation verify oci://docker.io/${DH_REPO}:${V} --repo ${GITHUB_REPOSITORY}"
+              echo '```'
             } >> notes.md
           else
             echo "::warning::no manifest digest was resolved for ${DH_REPO}:${V}; the notes omit it"
@@ -417,23 +423,48 @@ jobs:
           PRE=""
           case "$V" in 0.*|*-*) PRE="yes" ;; esac
 
-          if gh release view "v$V" >/dev/null 2>&1; then
-            echo "Release v$V already exists — skipping creation."
-          elif [ -n "$PRE" ]; then
-            gh release create "v$V" --title "v$V" --notes-file notes.md --prerelease
-          else
-            gh release create "v$V" --title "v$V" --notes-file notes.md
-          fi
+          # Draft first, assets second, publish last. With immutable releases
+          # switched on (docs/ci-cd.md, repository settings), a published
+          # Release's assets can neither be added nor replaced. Publishing and *then*
+          # uploading is exactly what failed at v0.2.0, when the SBOM upload
+          # was refused and prepare-dev never ran. A draft takes uploads, and
+          # publishing it is what freezes the set.
+          #
+          # Idempotent for a re-run: a draft left by a failed run gets its
+          # assets refreshed and is published; a published Release is final and
+          # is left alone — immutable means a re-run cannot repair it, only a
+          # new version can.
+          STATE="$(gh release view "v$V" --json isDraft --jq 'if .isDraft then "draft" else "published" end' 2>/dev/null || echo none)"
+          case "$STATE" in
+            published)
+              echo "Release v$V is already published — immutable, nothing to do."
+              exit 0
+              ;;
+            none)
+              if [ -n "$PRE" ]; then
+                gh release create "v$V" --draft --verify-tag --title "v$V" --notes-file notes.md --prerelease
+              else
+                gh release create "v$V" --draft --verify-tag --title "v$V" --notes-file notes.md
+              fi
+              ;;
+            draft)
+              echo "Release v$V exists as a draft from an earlier run — refreshing it."
+              gh release edit "v$V" --notes-file notes.md
+              ;;
+          esac
 
-          # Attach (or refresh, on a re-run) the full test report and the SBOM,
-          # each when one was produced. Their absence is already a warning in
-          # the job that should have made them.
+          # The full test report and the SBOM, each when one was produced.
+          # Their absence is already a warning in the job that should have made
+          # them.
           if [ -s test-report.md ]; then
             gh release upload "v$V" test-report.md --clobber
           fi
           if [ -s "huginn-${V}.cdx.json" ]; then
             gh release upload "v$V" "huginn-${V}.cdx.json" --clobber
           fi
+
+          gh release edit "v$V" --draft=false
+          echo "Published v$V."
 
   # ── Reopen the changelog for the next cycle, on dev, via an auto-merge PR ──
   prepare-dev:

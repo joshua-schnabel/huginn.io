@@ -73,15 +73,6 @@ recorded as a pass in [`security-audit.md`](security-audit.md); an item that is
 fixed leaves this list, and its CHANGELOG entry carries the reasoning — the
 SBOM moving out of `release.yml`'s `github-release` was the first.
 
-**Make a published image verifiable.** Docker Hub tags can be overwritten, and
-`DOCKERHUB_TOKEN` is reachable from `dev` as well as `main`. The only anchor is
-the digest in the tag's annotation and in the release notes, and a GitHub
-Release can be edited after the fact. Two steps: a build provenance attestation
-for the manifest digest in `publish`, and the repository's immutable-releases
-setting. The second needs `release.yml` to attach the test report and the SBOM
-before the release is published rather than after, or the uploads will be
-refused.
-
 **Decide whether one release app is enough.** The same key sits in `release`
 and in `release-tag`, so restricting `release-tag` to `main` separates nothing:
 any job that reaches `release` can mint a token that passes the tag ruleset.
