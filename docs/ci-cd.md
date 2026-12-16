@@ -221,11 +221,22 @@ What this does and does not protect against:
   on main" check lives in that same file — so anyone able to push a tag could
   push one on a commit carrying an edited `release.yml`. The pipeline's tag is
   pushed by the release app, not with `RELEASE_PAT`, which acted as the
-  maintainer; that makes it an identity a tag ruleset can single out. The gap is
-  closed once a ruleset on `refs/tags/v*` restricts creation to that app — the
+  maintainer; that makes it an identity a tag ruleset can single out. A ruleset
+  on `refs/tags/v*` restricts creation, update and deletion to that app — the
   setup is under the `release-tag` environment in
-  [Repository settings](#repository-settings--maintainer-by-hand); until then it
-  is open exactly as before.
+  [Repository settings](#repository-settings--maintainer-by-hand).
+- **One release app, on purpose.** Its key sits in `release` and in
+  `release-tag`, so `release-tag` admitting only `main` separates nothing: any
+  job that reaches `release` can mint a token that passes the tag ruleset. With
+  auto-merge, no required review, and required checks defined by the pull
+  request's own copy of the workflows, holding the key amounts to write access
+  to `main`. A second app — one for tags, one for pull requests — would not
+  change that reach, because both environments admit only `main` (and `release`
+  also release tags, which only the app can create): reaching either key already
+  means running code that was merged to `main`, at which point the attacker
+  writes to `main` anyway. Decided in 2026-12 as not worth a second app to
+  install, configure and rotate. Revisit it if either environment ever admits a
+  ref that is not merged code.
 - **A merged pull request runs with what its branch is allowed.** Changes under
   `.github/` are the ones that reach the jobs holding secrets; read them as such.
 - **Nothing in the repository defends against a stolen admin credential**, which

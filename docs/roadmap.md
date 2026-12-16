@@ -82,15 +82,6 @@ setting. The second needs `release.yml` to attach the test report and the SBOM
 before the release is published rather than after, or the uploads will be
 refused.
 
-**Decide whether one release app is enough.** The same key sits in `release`
-and in `release-tag`, so restricting `release-tag` to `main` separates nothing:
-any job that reaches `release` can mint a token that passes the tag ruleset.
-Together with auto-merge, no required review, and required checks that are
-defined by the pull request's own copy of the workflows, holding that key
-amounts to write access to `main`. Either split it into a tagging app and a
-pull-request app, or write the equivalence down in
-[`ci-cd.md`](ci-cd.md#where-the-secrets-live) as the decided trade.
-
 **Split `lockfile-maintenance.yml` into two jobs.** Its comment relies on the
 app token being minted after `cargo update`, but ordering inside one job is not
 isolation: the toolchain action and the toolchain it installs run earlier on
