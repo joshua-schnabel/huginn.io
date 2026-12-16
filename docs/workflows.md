@@ -112,7 +112,8 @@ must not (they are the required checks). `needs` orders everything.
     push events without loosening the dependency — an `if:` carrying no status
     function leaves the implicit `success()` on `needs` in place.
 12. **`publish`** (`if: push`, environment `registry`) — assembles the
-    multi-arch manifest from the digests, mirrors it to ghcr with
+    multi-arch manifest from the digests — after checking there are exactly two
+    and each file name is a bare sha256 digest — mirrors it to ghcr with
     `skopeo copy --all` and deletes the staging tags. It publishes **no new
     bytes**, and hands the version, the manifest digest and whether a new tag is
     due to the next job.

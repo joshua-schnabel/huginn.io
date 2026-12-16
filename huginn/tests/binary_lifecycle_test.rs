@@ -15,10 +15,23 @@ use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::{Child, Command};
 
-/// Bind port 0 and return the OS-assigned free port.
-fn free_port() -> u16 {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    l.local_addr().unwrap().port()
+/// Two distinct free ports, for the UI and the health listener.
+///
+/// Both listeners are held until both ports are known. Two separate
+/// bind-to-port-0 calls release the first socket before asking for the second,
+/// and the kernel may hand the same port out again: the config then names one
+/// port twice, the second listener fails with "Address already in use", and
+/// the binary exits at startup. That is how `binary_stays_alive_after_startup`
+/// failed on `dev` on 2026-12-14. Another process can still take a port between
+/// this function returning and the binary binding it; that window is the same
+/// for every free-port helper and far narrower than a guaranteed reuse.
+fn free_ports() -> (u16, u16) {
+    let a = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let b = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    (
+        a.local_addr().unwrap().port(),
+        b.local_addr().unwrap().port(),
+    )
 }
 
 /// Write a config that probes a closed local port every second, so a probe
@@ -106,7 +119,8 @@ where
 #[tokio::test]
 async fn binary_stays_alive_after_startup() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = write_config(dir.path(), free_port(), free_port());
+    let (ui_port, health_port) = free_ports();
+    let cfg = write_config(dir.path(), ui_port, health_port);
     let mut child = spawn_huginn(&cfg);
 
     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -129,8 +143,8 @@ async fn binary_stays_alive_after_startup() {
 #[tokio::test]
 async fn binary_serves_health_endpoint() {
     let dir = tempfile::tempdir().unwrap();
-    let port = free_port();
-    let cfg = write_config(dir.path(), port, free_port());
+    let (port, health_port) = free_ports();
+    let cfg = write_config(dir.path(), port, health_port);
     let mut child = spawn_huginn(&cfg);
 
     let url = format!("http://127.0.0.1:{port}/health");
@@ -158,8 +172,8 @@ async fn binary_serves_health_endpoint() {
 #[tokio::test]
 async fn healthcheck_subcommand_reports_liveness_of_a_running_binary() {
     let dir = tempfile::tempdir().unwrap();
-    let health_port = free_port();
-    let cfg = write_config(dir.path(), free_port(), health_port);
+    let (ui_port, health_port) = free_ports();
+    let cfg = write_config(dir.path(), ui_port, health_port);
 
     // Nothing running yet: the check must fail.
     let before = Command::new(env!("CARGO_BIN_EXE_huginn"))
@@ -210,8 +224,8 @@ async fn healthcheck_subcommand_reports_liveness_of_a_running_binary() {
 #[tokio::test]
 async fn binary_without_a_subcommand_still_runs_the_daemon() {
     let dir = tempfile::tempdir().unwrap();
-    let port = free_port();
-    let cfg = write_config(dir.path(), port, free_port());
+    let (port, health_port) = free_ports();
+    let cfg = write_config(dir.path(), port, health_port);
     let mut child = spawn_huginn(&cfg); // no subcommand — the ENTRYPOINT shape
 
     let url = format!("http://127.0.0.1:{port}/health");
@@ -234,8 +248,8 @@ async fn binary_without_a_subcommand_still_runs_the_daemon() {
 #[tokio::test]
 async fn binary_executes_probes_and_reports_them() {
     let dir = tempfile::tempdir().unwrap();
-    let port = free_port();
-    let cfg = write_config(dir.path(), port, free_port());
+    let (port, health_port) = free_ports();
+    let cfg = write_config(dir.path(), port, health_port);
     let mut child = spawn_huginn(&cfg);
 
     let url = format!("http://127.0.0.1:{port}/metrics/latest");
