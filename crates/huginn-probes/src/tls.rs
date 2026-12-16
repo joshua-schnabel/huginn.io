@@ -1,10 +1,10 @@
 use std::time::Instant;
 
-use chrono::{DateTime, Utc};
 use huginn_core::config::ProbeConfig;
 use huginn_core::types::metric_keys::TLS_CERT_EXPIRY_DAYS;
 use huginn_core::types::ProbeResult;
 use std::sync::Arc;
+use time::OffsetDateTime;
 
 use crate::{with_probe_timeout, Probe};
 use async_trait::async_trait;
@@ -77,7 +77,7 @@ pub async fn probe(cfg: &ProbeConfig, config: Arc<rustls::ClientConfig>) -> Prob
         Err(msg) => return ProbeResult::failure(&cfg.name, "tls", &cfg.target, elapsed, msg),
     };
 
-    match cert_expiry_days(&der, Utc::now()) {
+    match cert_expiry_days(&der, OffsetDateTime::now_utc()) {
         Ok(days) => {
             let threshold = cfg.tls_expiry_fail_days.unwrap_or(0.0);
             match expiry_verdict(days, threshold) {
@@ -108,11 +108,11 @@ fn expiry_verdict(days: f64, threshold: f64) -> Option<String> {
 }
 
 /// Days until the certificate's `notAfter`, negative once expired.
-fn cert_expiry_days(der: &[u8], now: DateTime<Utc>) -> anyhow::Result<f64> {
+fn cert_expiry_days(der: &[u8], now: OffsetDateTime) -> anyhow::Result<f64> {
     let (_, cert) = x509_parser::parse_x509_certificate(der)
         .map_err(|e| anyhow::anyhow!("could not parse certificate: {e:?}"))?;
     let not_after = cert.validity().not_after.timestamp();
-    Ok((not_after - now.timestamp()) as f64 / 86_400.0)
+    Ok((not_after - now.unix_timestamp()) as f64 / 86_400.0)
 }
 
 /// Split `host:port`, keeping IPv6 literals in brackets intact.
@@ -257,7 +257,14 @@ async fn fetch_peer_certificate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+    use time::{Date, Month};
+
+    fn midnight_utc(year: i32, month: Month, day: u8) -> OffsetDateTime {
+        Date::from_calendar_date(year, month, day)
+            .unwrap()
+            .midnight()
+            .assume_utc()
+    }
     use huginn_core::config::{ProbeConfig, ProbeType};
 
     // A self-signed certificate with notAfter = 2126-07-09 (generated once with
@@ -267,7 +274,7 @@ mod tests {
 
     #[test]
     fn expiry_days_is_positive_long_before_notafter() {
-        let now = Utc.with_ymd_and_hms(2026, 8, 2, 0, 0, 0).unwrap();
+        let now = midnight_utc(2026, Month::August, 2);
         let days = cert_expiry_days(CERT_DER, now).unwrap();
         // ~100 years out (2126 − 2026).
         assert!(
@@ -279,7 +286,7 @@ mod tests {
     #[test]
     fn expiry_days_is_negative_once_past_notafter() {
         // A `now` after the cert's 2126 notAfter → expired → negative days.
-        let now = Utc.with_ymd_and_hms(2200, 1, 1, 0, 0, 0).unwrap();
+        let now = midnight_utc(2200, Month::January, 1);
         let days = cert_expiry_days(CERT_DER, now).unwrap();
         assert!(
             days < 0.0,
@@ -319,7 +326,7 @@ mod tests {
 
     #[test]
     fn garbage_is_not_a_certificate() {
-        assert!(cert_expiry_days(b"not a certificate at all", Utc::now()).is_err());
+        assert!(cert_expiry_days(b"not a certificate at all", OffsetDateTime::now_utc()).is_err());
     }
 
     fn tls_cfg(target: &str) -> ProbeConfig {

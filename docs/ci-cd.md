@@ -52,6 +52,8 @@ release PR would silently revert it.
                                         ▼
              publish → manifest, ghcr mirror, staging cleanup
                                         ▼
+             attest → signed build provenance for the manifest digest
+                                        ▼
              tag → annotated git tag, pushed as the release app (main only)
                                         ▼
                               release.yml (Release + SBOM + housekeeping PR)
@@ -144,11 +146,15 @@ into `.git/config`, and `cargo` compiles and executes `build.rs` and proc-macros
 from every dependency in the tree. Every checkout therefore sets
 `persist-credentials: false` except the one in `ci.yml`'s `tag`, which runs
 nothing but the push. `release.yml`'s `prepare-dev` and `release-dispatch.yml`
-push too, but check out without a credential and give git the app token through
-`gh auth setup-git`, which keeps it in the environment rather than in
-`.git/config`; neither runs cargo. `release.yml` is split into `test-report` (`contents: read`, runs cargo,
+write too, but git never holds a token there: they commit locally and
+`scripts/push-signed.sh` recreates the commits through the Git database API with
+the app token, from the environment; neither runs cargo. `release.yml` is split into `test-report` (`contents: read`, runs cargo,
 uploads an artefact) and `github-release` (`contents: write`, downloads it) for
 exactly this reason. If you add a cargo step, it belongs in the first job.
+The SBOM follows the same shape for the same reason: trivy-action installs and
+runs Trivy, so it runs in `image` (`contents: read`), and `github-release` only
+uploads the file. Until 2026-12 it ran inside `github-release`, under a comment
+saying that job ran no third-party code.
 
 **Cargo is not the only third-party code, which is the harder half.** `publish`
 runs no cargo and still ran four third-party actions — `download-artifact`,
@@ -190,7 +196,7 @@ secrets only to a job running on a ref its deployment rule admits.
 |---|---|---|---|
 | `registry` | `DOCKERHUB_TOKEN` | `dev`, `main` | `ci.yml` `push` and `publish` |
 | `release-tag` | `RELEASE_APP_PRIVATE_KEY` | `main` | `ci.yml` `tag` |
-| `release` | `RELEASE_APP_PRIVATE_KEY`, `GPG_PRIVATE_KEY`, `GPG_PASSPHRASE` | `main`, tags `v*.*.*` | `release-dispatch.yml`; `release.yml` `prepare-dev` |
+| `release` | `RELEASE_APP_PRIVATE_KEY` | `main`, tags `v*.*.*` | `release-dispatch.yml`; `release.yml` `prepare-dev` |
 | `maintenance` | `MAINTENANCE_APP_PRIVATE_KEY` | `main` | `lockfile-maintenance.yml` |
 
 Each job takes one environment, so each environment holds what its jobs need and
@@ -199,8 +205,8 @@ step a tag ruleset has to tell apart from everything else: `release-tag` admits
 only `main`, so only a run on `main` can mint the release app's token. Until the
 tag push moved there, `publish` picked `release` or `registry` by ref, and the
 Docker Hub token was stored in both; it now lives in `registry` alone. The
-release app's key, in turn, is stored twice: the two PR jobs need it next to the
-GPG key in `release`, and the tag push needs it in `release-tag`. Rotating it is
+release app's key, in turn, is stored twice: the two PR jobs need it in
+`release`, and the tag push needs it in `release-tag`. Rotating it is
 **two updates**.
 
 What this does and does not protect against:
@@ -217,11 +223,22 @@ What this does and does not protect against:
   on main" check lives in that same file — so anyone able to push a tag could
   push one on a commit carrying an edited `release.yml`. The pipeline's tag is
   pushed by the release app, not with `RELEASE_PAT`, which acted as the
-  maintainer; that makes it an identity a tag ruleset can single out. The gap is
-  closed once a ruleset on `refs/tags/v*` restricts creation to that app — the
+  maintainer; that makes it an identity a tag ruleset can single out. A ruleset
+  on `refs/tags/v*` restricts creation, update and deletion to that app — the
   setup is under the `release-tag` environment in
-  [Repository settings](#repository-settings--maintainer-by-hand); until then it
-  is open exactly as before.
+  [Repository settings](#repository-settings--maintainer-by-hand).
+- **One release app, on purpose.** Its key sits in `release` and in
+  `release-tag`, so `release-tag` admitting only `main` separates nothing: any
+  job that reaches `release` can mint a token that passes the tag ruleset. With
+  auto-merge, no required review, and required checks defined by the pull
+  request's own copy of the workflows, holding the key amounts to write access
+  to `main`. A second app — one for tags, one for pull requests — would not
+  change that reach, because both environments admit only `main` (and `release`
+  also release tags, which only the app can create): reaching either key already
+  means running code that was merged to `main`, at which point the attacker
+  writes to `main` anyway. Decided in 2026-12 as not worth a second app to
+  install, configure and rotate. Revisit it if either environment ever admits a
+  ref that is not merged code.
 - **A merged pull request runs with what its branch is allowed.** Changes under
   `.github/` are the ones that reach the jobs holding secrets; read them as such.
 - **Nothing in the repository defends against a stolen admin credential**, which
@@ -491,6 +508,28 @@ other composite action, `dtolnay/rust-toolchain`, calls none; the rest run on
 Node and call none either. Check the result with
 `gh api repos/<owner>/huginn.io/actions/permissions/selected-actions`.
 
+**Enable immutable releases** (Settings → General → Releases). A published
+Release's assets and tag can then no longer be changed, and GitHub attaches a
+release attestation of its own. `release.yml` creates the Release as a draft,
+uploads the test report and the SBOM, and only then publishes it — publishing
+first and uploading after is what failed at v0.2.0, when this setting refused
+the SBOM. A re-run leaves a published Release alone; a mistake in one is fixed
+by the next version.
+
+**Verifying an image.** `ci.yml`'s `attest` job has GitHub sign SLSA build
+provenance for every manifest `publish` creates, `:dev` included, and `tag`
+waits for it. A Docker Hub tag can be overwritten by anyone holding
+`DOCKERHUB_TOKEN`; an image pushed that way has no provenance from this
+repository:
+
+```bash
+gh attestation verify oci://docker.io/<user>/huginn:<version> --repo joshua-schnabel/huginn.io
+```
+
+The attestation is keyed by digest, so the ghcr mirror verifies the same way.
+It is not pushed to the registry: that would need the registry credential in
+the job that holds `id-token: write`.
+
 **After the first publish**, set the `huginn` package in GitHub → Packages to
 **Public**; it defaults to private, and `docker pull ghcr.io/…` would need auth.
 
@@ -507,8 +546,6 @@ Node and call none either. Check the result with
 |---|---|---|---|
 | `DOCKERHUB_TOKEN` | `registry` | pushing the image | `push` fails with a message naming it; nothing is published |
 | `RELEASE_APP_PRIVATE_KEY` | `release-tag` **and** `release` | the release tag push; the release-dispatch PR and the housekeeping PR | in `release-tag`: `tag` fails at the token step; the image is already published, the tag and with it `release.yml` are not. In `release`: `release-dispatch.yml` fails before pushing anything, `prepare-dev` after the Release is out, leaving the housekeeping to be done by hand. Set up as described under the `release-tag` environment below |
-| `GPG_PRIVATE_KEY` | `release` | signing the commits `release.yml` and `release-dispatch.yml` create | those jobs fail with a message naming the secret. Without it the commits are unsigned, and both branch rulesets carry `required_signatures` — the pull request opens, every check goes green, and the merge button stays blocked with nothing failing |
-| `GPG_PASSPHRASE` | `release` | only if the signing key has one | the signing test right after the key import fails with a message naming it — before anything is merged or pushed |
 
 **The `registry`, `release` and `release-tag` environments** (Settings →
 Environments). No required reviewers on any of them — each release is already a
@@ -585,23 +622,17 @@ That is the step that closes the gap described under
 [Where the secrets live](#where-the-secrets-live). Waiting for one release first
 means the app has proved it can push the tag before anything else is locked out.
 
-**The signing key.** Generate one **for CI**, not a copy of a personal key: if it
-leaks, revoking a dedicated key costs nothing, and a personal one costs
-everything it ever signed. No passphrase is the normal choice — the private key
-is already a secret, and a passphrase beside it in the same secret store adds no
-layer.
-
-```bash
-gpg --batch --quick-generate-key "<name> <email>" ed25519 sign never
-gpg --armor --export-secret-keys <email>   # -> the GPG_PRIVATE_KEY secret
-gpg --armor --export <email>               # -> GitHub, Settings -> SSH and GPG keys
-```
-
-The email has to be **verified on the GitHub account** that holds the public key,
-or the signature is valid and GitHub still labels the commit *Unverified*. The
-workflows read the name and email out of the key's UID rather than hard-coding
-them, so whichever identity you pick is the one that signs — but that identity
-and the account must agree.
+**Commit signing needs no key.** Both branch rulesets carry
+`required_signatures`. The release jobs commit locally, unsigned, and
+`scripts/push-signed.sh` recreates the commits through the Git database API with
+the release app's token; GitHub signs a commit an app creates there when it
+carries no author or committer of its own, so they arrive signed and verified as
+the app. The script checks `verification.verified` on every commit and moves the
+branch only when all of them are. `lockfile-maintenance.yml` does the same with
+the maintenance app. Until 2026-12 the release jobs signed with a GPG key
+registered on the maintainer's account, from `GPG_PRIVATE_KEY` and
+`GPG_PASSPHRASE` in `release`; with those gone, no credential in the pipeline
+acts as the maintainer.
 
 `GITHUB_TOKEN` is built in and needs no setup. It carries the ghcr mirror
 (`packages: write`) and the SARIF uploads (`security-events: write`).

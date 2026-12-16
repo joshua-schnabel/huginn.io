@@ -116,7 +116,14 @@ must not (they are the required checks). `needs` orders everything.
     `skopeo copy --all` and deletes the staging tags. It publishes **no new
     bytes**, and hands the version, the manifest digest and whether a new tag is
     due to the next job.
-13. **`tag`** (`main` only, and only for a version not yet tagged; environment
+13. **`attest`** (`if: push`; `id-token: write`, `attestations: write`) — has
+    GitHub sign SLSA build provenance for the manifest digest `publish`
+    produced, with `actions/attest-build-provenance` and nothing else: no
+    checkout, no secret. A job of its own so that the OIDC token that signs
+    attestations is out of reach of `publish`'s third-party actions. `tag`
+    needs it, so no release is tagged without provenance. Check an image with
+    `gh attestation verify oci://docker.io/<user>/huginn:<version> --repo <owner>/huginn.io`.
+14. **`tag`** (`main` only, and only for a version not yet tagged; environment
     `release-tag`) — mints a one-hour token of the release app, checks out with
     it, and pushes the git tag `vX.Y.Z`, **annotated with the manifest digest**.
     The annotation is what lets `release.yml` prove which build it is
@@ -364,19 +371,28 @@ via `workflow_dispatch` with an existing tag.
    job because it runs cargo, and the job that attaches the report can write to
    the repository. Report generation is best-effort: a formatting bug must not
    withhold a Release whose tests passed.
-3. **`github-release`** (`contents: write`) — refuses a tag that is not on
+3. **`image`** (`contents: read`) — reads the digest recorded in the tag,
+   refuses the release if the registry now resolves the version to anything
+   else, generates a CycloneDX SBOM from that **digest** with trivy-action and
+   uploads it as an artefact. A separate job because trivy-action installs and
+   runs Trivy — third-party code that must not share a job with a write token.
+4. **`github-release`** (`contents: write`) — refuses a tag that is not on
    `main`, then creates the Release: notes from the version's `CHANGELOG.md`
    section, container pull commands, the manifest digest (best-effort), and the
    test summary if there is one. `0.x` and any `-prerelease` are flagged
-   pre-release. Then generates an SBOM from the **published** tag and attaches
-   it. Idempotent throughout.
-4. **`prepare-dev`** — merges `main` back into `dev` and opens an
+   pre-release. The Release is created as a **draft**, gets the test report
+   and the SBOM from the two read-only jobs, and is published only then, so
+   immutable releases never see an upload after publishing. A re-run refreshes
+   a leftover draft and leaves a published Release alone. Its only actions are
+   `actions/checkout` and `actions/download-artifact`.
+5. **`prepare-dev`** — merges `main` back into `dev` and opens an
    **auto-merging PR into `dev`** (merge commit, for the ancestry) that reopens
    a fresh `## [Unreleased]` through `scripts/reopen-changelog.sh`, repoints the
    compare links, and bumps the workspace version through
-   `scripts/set-workspace-version.sh`. It test-signs right after importing the
-   key, so a missing or wrong `GPG_PASSPHRASE` fails there with a message naming
-   it. It pushes only to a `release/*` branch, which `auto-pr.yml` ignores.
+   `scripts/set-workspace-version.sh`. Both commits — the back-merge and the
+   housekeeping — are made locally and recreated through the Git database API
+   by `scripts/push-signed.sh`, so GitHub signs them as the release app. It
+   writes only to a `release/*` branch, which `auto-pr.yml` ignores.
 
 **Gotchas**
 
@@ -416,9 +432,11 @@ it checks `dev` out — but its job takes the `release` environment, which admit
 - Stamps the changelog and the workspace version, then opens an auto-merging PR
   into `main` with `--merge`, not `--squash` — `dev → main` is the one place this
   repository keeps history.
-- The push and the PR use a one-hour token of the release app, minted just
-  before the step that uses it; the checkout carries no credential. Without the
-  app the job fails before anything is pushed.
+- The commit, the branch and the PR use a one-hour token of the release app,
+  minted just before the step that uses it; the checkout carries no credential.
+  The commit is made locally and recreated through the Git database API by
+  `scripts/push-signed.sh`, so GitHub signs it as the app. Without the app the
+  job fails before anything is pushed.
 
 From the merge on, the normal path takes over. It is an entry point, not a second
 release path: it produces the same PR the manual flow does, and every gate still

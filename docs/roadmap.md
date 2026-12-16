@@ -49,13 +49,6 @@ not rebuilt by the first expiry. Either a rebuilt base image has landed by then
 runtime moves to a base without OpenSSL, which removes this whole class of alert
 rather than this one.
 
-**Move off `chrono`.** RustSec declares it unmaintained (RUSTSEC-2026-0543),
-with no vulnerability known; `deny.toml` suppresses it until 2027-03-31 with
-the reachability argument. `time` is already in the tree under x509-parser, so
-switching adds no crate — but it changes how `ProbeResult::timestamp`
-serialises and how the console reads the local offset, and the JSON output is
-part of the stable surface ([`versioning.md`](versioning.md)).
-
 **Follow rustls off *ring*.** rustls deprecated `ring::default_provider()` for
 lacking post-quantum key exchange; the TLS probe still uses it, behind one
 `#[expect(deprecated)]` in `tls.rs`, because reqwest calls the same function
@@ -70,6 +63,58 @@ new version. Last checked on 2026-12-12: Semgrep moved to the release `latest`
 pointed at, actionlint was already current. Semgrep's rules are fetched at scan
 time, so an old image still scans with current rules; actionlint's checks are in
 the image. Check again quarterly; the comment at the Semgrep pin says how.
+
+## Pipeline hardening
+
+From a review of the workflows and the repository settings on 2026-12-12. It
+found no way for a fork pull request, or a branch that was never merged, to
+reach a secret. What it did find is below, most serious first. It is not
+recorded as a pass in [`security-audit.md`](security-audit.md); an item that is
+fixed leaves this list, and its CHANGELOG entry carries the reasoning — the
+SBOM moving out of `release.yml`'s `github-release` was the first.
+
+**Decide whether one release app is enough.** The same key sits in `release`
+and in `release-tag`, so restricting `release-tag` to `main` separates nothing:
+any job that reaches `release` can mint a token that passes the tag ruleset.
+Together with auto-merge, no required review, and required checks that are
+defined by the pull request's own copy of the workflows, holding that key
+amounts to write access to `main`. Either split it into a tagging app and a
+pull-request app, or write the equivalence down in
+[`ci-cd.md`](ci-cd.md#where-the-secrets-live) as the decided trade.
+**Make a published image verifiable.** Docker Hub tags can be overwritten, and
+`DOCKERHUB_TOKEN` is reachable from `dev` as well as `main`. The only anchor is
+the digest in the tag's annotation and in the release notes, and a GitHub
+Release can be edited after the fact. Two steps: a build provenance attestation
+for the manifest digest in `publish`, and the repository's immutable-releases
+setting. The second needs `release.yml` to attach the test report and the SBOM
+before the release is published rather than after, or the uploads will be
+refused.
+
+**Split `lockfile-maintenance.yml` into two jobs.** Its comment relies on the
+app token being minted after `cargo update`, but ordering inside one job is not
+isolation: the toolchain action and the toolchain it installs run earlier on
+the same machine and could tamper with every later step. Run `cargo update` in
+a job without an environment, pass `Cargo.lock` and the update log on as an
+artefact, and keep the `maintenance` environment for a job that runs only `gh`
+and `jq`.
+
+**Validate the digest files in `publish`.** It downloads every artefact
+matching `digests-*` and word-splits the file names into
+`docker buildx imagetools create`. No practical attack was found, but any job
+in the run can upload an artefact under that pattern. Require exactly one file
+per architecture, each name sixty-four hex characters, before using them.
+
+**Accepted, and worth a second look when the above is done.** Dependabot
+auto-merges patch and minor updates of crates and base images, and the dispatch
+release merges itself, so no person reads dependency code before it ships; the
+cooldown only buys time. `cargo-deny` is installed unpinned in `ci.yml` and
+`advisories.yml` and decides a required gate. Both are deliberate and say so
+where they are configured.
+
+**Not checked, because the API does not show it:** the scope of the Docker Hub
+token (it needs delete rights for the staging tags, so it is at least
+read-write-delete), which repositories the two apps are installed on, and the
+protection of the maintainer's own account.
 
 ## Not planned
 

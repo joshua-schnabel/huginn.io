@@ -1,6 +1,6 @@
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use time::OffsetDateTime;
 
 /// Well-known keys for [`ProbeResult::metrics`].
 ///
@@ -21,7 +21,10 @@ pub struct ProbeResult {
     pub response_ms: f64,
     pub status_code: Option<u16>,
     pub error: Option<String>,
-    pub timestamp: DateTime<Utc>,
+    /// When the probe finished, in UTC. Serialised as RFC 3339 — see
+    /// [`rfc3339_utc`] for why the format is written by hand.
+    #[serde(with = "rfc3339_utc")]
+    pub timestamp: OffsetDateTime,
     /// Extra numeric readings that only some probe types produce — currently
     /// TLS days to expiry, and whatever comes next.
     ///
@@ -57,7 +60,7 @@ impl ProbeResult {
             response_ms,
             status_code,
             error: None,
-            timestamp: Utc::now(),
+            timestamp: OffsetDateTime::now_utc(),
             metrics: BTreeMap::new(),
         }
     }
@@ -77,7 +80,7 @@ impl ProbeResult {
             response_ms,
             status_code: None,
             error: Some(escape_control_chars(&error.into())),
-            timestamp: Utc::now(),
+            timestamp: OffsetDateTime::now_utc(),
             metrics: BTreeMap::new(),
         }
     }
@@ -138,6 +141,53 @@ pub fn escape_control_chars(s: &str) -> String {
         }
     }
     out
+}
+
+/// `ProbeResult::timestamp` as RFC 3339 in UTC, byte for byte as `chrono` wrote it.
+///
+/// The JSON console output carries this string, so the move off `chrono`
+/// (RUSTSEC-2026-0543) must not change it. `chrono` writes the fraction as
+/// none, 3, 6 or 9 digits — `…00Z`, `…00.120Z` — where `time`'s own RFC 3339
+/// formatter trims trailing zeros to `…00.12Z`. Both are valid RFC 3339, but a
+/// consumer matching the old width would break, so the width is kept here.
+/// Reading accepts any RFC 3339 offset and converts to UTC, as `chrono` did.
+pub mod rfc3339_utc {
+    use serde::{de, Deserialize, Deserializer, Serializer};
+    use time::format_description::well_known::Rfc3339;
+    use time::{OffsetDateTime, UtcOffset};
+
+    /// Format `t` in UTC with `chrono`'s fraction widths.
+    pub fn format(t: &OffsetDateTime) -> String {
+        let t = t.to_offset(UtcOffset::UTC);
+        let nanos = t.nanosecond();
+        let fraction = if nanos == 0 {
+            String::new()
+        } else if nanos.is_multiple_of(1_000_000) {
+            format!(".{:03}", nanos / 1_000_000)
+        } else if nanos.is_multiple_of(1_000) {
+            format!(".{:06}", nanos / 1_000)
+        } else {
+            format!(".{nanos:09}")
+        };
+        format!(
+            "{}T{:02}:{:02}:{:02}{fraction}Z",
+            t.date(),
+            t.hour(),
+            t.minute(),
+            t.second()
+        )
+    }
+
+    pub fn serialize<S: Serializer>(t: &OffsetDateTime, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&format(t))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<OffsetDateTime, D::Error> {
+        let s = String::deserialize(d)?;
+        OffsetDateTime::parse(&s, &Rfc3339)
+            .map(|t| t.to_offset(UtcOffset::UTC))
+            .map_err(de::Error::custom)
+    }
 }
 
 #[cfg(test)]
@@ -253,6 +303,52 @@ mod tests {
             "timestamp":"2024-01-15T10:00:00Z"}"#;
         let decoded: ProbeResult = serde_json::from_str(json).unwrap();
         assert!(decoded.metrics.is_empty());
+    }
+
+    fn at(unix: i64, nanos: u32) -> OffsetDateTime {
+        OffsetDateTime::from_unix_timestamp(unix)
+            .unwrap()
+            .replace_nanosecond(nanos)
+            .unwrap()
+    }
+
+    /// The widths `chrono` wrote before the move to `time`; the JSON output
+    /// must not change with the crate underneath it.
+    #[test]
+    fn timestamps_serialise_with_the_fraction_widths_chrono_used() {
+        // 2024-01-15T10:00:00Z
+        let base = 1_705_312_800;
+        assert_eq!(rfc3339_utc::format(&at(base, 0)), "2024-01-15T10:00:00Z");
+        assert_eq!(
+            rfc3339_utc::format(&at(base, 120_000_000)),
+            "2024-01-15T10:00:00.120Z"
+        );
+        assert_eq!(
+            rfc3339_utc::format(&at(base, 123_456_000)),
+            "2024-01-15T10:00:00.123456Z"
+        );
+        assert_eq!(
+            rfc3339_utc::format(&at(base, 123_456_789)),
+            "2024-01-15T10:00:00.123456789Z"
+        );
+    }
+
+    #[test]
+    fn a_timestamp_with_an_offset_is_read_as_utc() {
+        let json = r#"{"probe_name":"p","probe_type":"tcp","target":"h:80","up":true,
+            "response_ms":1.0,"status_code":null,"error":null,
+            "timestamp":"2024-01-15T12:00:00.5+02:00"}"#;
+        let decoded: ProbeResult = serde_json::from_str(json).unwrap();
+        assert_eq!(decoded.timestamp, at(1_705_312_800, 500_000_000));
+        assert_eq!(decoded.timestamp.offset(), time::UtcOffset::UTC);
+    }
+
+    #[test]
+    fn a_timestamp_that_is_not_rfc3339_is_refused() {
+        let json = r#"{"probe_name":"p","probe_type":"tcp","target":"h:80","up":true,
+            "response_ms":1.0,"status_code":null,"error":null,
+            "timestamp":"15.01.2024 10:00"}"#;
+        assert!(serde_json::from_str::<ProbeResult>(json).is_err());
     }
 
     #[test]

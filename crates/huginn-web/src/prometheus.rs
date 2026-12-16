@@ -183,7 +183,9 @@ pub fn render(results: &HashMap<String, ProbeResult>, stats: &WriteStats) -> Str
         &mut out,
         "huginn_probe_last_run_timestamp_seconds",
         "Unix timestamp of the last probe run.",
-        probes.iter().map(|r| (*r, r.timestamp.timestamp() as f64)),
+        probes
+            .iter()
+            .map(|r| (*r, r.timestamp.unix_timestamp() as f64)),
     );
 
     // Probe-specific readings (e.g. tls_cert_expiry_days), grouped by key so
