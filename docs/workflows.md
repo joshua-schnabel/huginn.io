@@ -112,7 +112,8 @@ must not (they are the required checks). `needs` orders everything.
     push events without loosening the dependency — an `if:` carrying no status
     function leaves the implicit `success()` on `needs` in place.
 12. **`publish`** (`if: push`, environment `registry`) — assembles the
-    multi-arch manifest from the digests, mirrors it to ghcr with
+    multi-arch manifest from the digests — after checking there are exactly two
+    and each file name is a bare sha256 digest — mirrors it to ghcr with
     `skopeo copy --all` and deletes the staging tags. It publishes **no new
     bytes**, and hands the version, the manifest digest and whether a new tag is
     due to the next job.
@@ -308,9 +309,13 @@ the step that token.
 ## `lockfile-maintenance.yml` — the weekly `cargo update`
 
 **Runs** Mondays on a schedule, and manually — from `main` only, because its
-environment allows nothing else. Checks out `dev`, runs `cargo update`, and if
-`Cargo.lock` changed, opens one PR into `dev` from `maintenance/lockfile`, or
-refreshes the one already open.
+environment allows nothing else. Two jobs: **`update`** checks out `dev`,
+installs the toolchain and runs `cargo update`, with no environment and a
+read-only token, and hands `Cargo.lock` and the update log on as an artefact;
+**`propose`**, only when the lockfile changed, takes the `maintenance`
+environment and opens one PR into `dev` from `maintenance/lockfile`, or
+refreshes the one already open. `propose` has no checkout and no toolchain, so
+nothing the toolchain action ran shares a machine with the app's key.
 
 It exists for what Dependabot does not reach. Dependabot's cargo updates cover
 direct dependencies only, by decision (`dependabot.yml`, #33/#36), and its
@@ -327,7 +332,7 @@ inconsistent lockfile came from Dependabot's updater, not from Cargo.
    it every week. A crate held back appears in the list as
    `(available: …, requires Rust …)` — that is the signal to consider raising
    the floor.
-2. **Mint a token** from the GitHub App, after resolution, with `contents` and
+2. **Mint a token** from the GitHub App, in `propose`, with `contents` and
    `pull-requests` write on this repository and nothing else. It lives an hour.
 3. **Commit through the Git database API** — blob, tree, commit with `dev` as
    parent, then the branch, in one ref update. Through the API because both

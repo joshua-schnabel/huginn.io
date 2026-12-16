@@ -26,9 +26,17 @@ name: Lockfile maintenance
 # would never run the required checks. The token is minted from a GitHub App
 # (`maintenance` environment, which only `main` may use — a scheduled run always
 # comes from the default branch), lives for an hour, and carries `contents` and
-# `pull-requests` write on this repository only. It is minted after
-# `cargo update`, and nothing third-party runs after it: the only
-# steps that see it are this file's own shell and `gh`.
+# `pull-requests` write on this repository only.
+#
+# Two jobs, so that ordering is not the only thing between the toolchain and
+# that key. `update` installs Rust through a third-party action and runs
+# `cargo update` with no environment and a read-only token; it hands
+# Cargo.lock and the update log on as an artefact. `propose` alone takes the
+# `maintenance` environment, and runs no checkout, no toolchain and no
+# third-party action — download-artifact and the token action are GitHub's,
+# the rest is this file's shell, `jq` and `gh`. Until 2026-12 both halves were
+# one job, with the token "minted after cargo update": later in time, but on a
+# machine the toolchain action had already run on.
 #
 # ── Not auto-merged ───────────────────────────────────────────────────────
 # Dependabot's `cooldown` holds a fresh release back for days, so a malicious
@@ -52,10 +60,15 @@ concurrency:
 
 jobs:
   update:
-    name: cargo update → PR into dev
+    name: cargo update
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: maintenance
+    # No environment: nothing here can read the maintenance app's key.
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+      base: ${{ steps.diff.outputs.base }}
     steps:
       - name: Check out dev, without a credential
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -77,6 +90,7 @@ jobs:
       - name: Anything to propose?
         id: diff
         run: |
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           if git diff --quiet -- Cargo.lock; then
             echo "Cargo.lock is already current; nothing to propose."
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -84,9 +98,36 @@ jobs:
             git diff --stat -- Cargo.lock
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
+          cp Cargo.lock "$RUNNER_TEMP/Cargo.lock"
+
+      - name: Hand the result on
+        if: steps.diff.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lockfile
+          path: |
+            ${{ runner.temp }}/Cargo.lock
+            ${{ runner.temp }}/update.log
+          if-no-files-found: error
+          retention-days: 7
+
+  propose:
+    name: Open or refresh the PR into dev
+    runs-on: ubuntu-latest
+    needs: update
+    if: needs.update.outputs.changed == 'true'
+    timeout-minutes: 10
+    environment: maintenance
+    # The writes come from the app token; GITHUB_TOKEN gets nothing.
+    permissions: {}
+    steps:
+      - name: Take the result
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lockfile
+          path: ${{ runner.temp }}/lockfile
 
       - name: Mint a one-hour app token
-        if: steps.diff.outputs.changed == 'true'
         id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -98,36 +139,47 @@ jobs:
           permission-pull-requests: write
 
       - name: Commit through the API, then open or refresh the PR
-        if: steps.diff.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          # No checkout here, so gh is told the repository rather than
+          # reading it from a remote.
+          GH_REPO: ${{ github.repository }}
           BRANCH: maintenance/lockfile
+          BASE: ${{ needs.update.outputs.base }}
+          LOCK: ${{ runner.temp }}/lockfile/Cargo.lock
+          LOG: ${{ runner.temp }}/lockfile/update.log
         run: |
           # Through the Git database API rather than `git push`, for the
           # signature. Both branch rulesets carry `required_signatures`, and
           # GitHub signs a commit an app creates through the API when it carries
-          # no custom author, committer or signature. A `git commit` here would
-          # be unsigned. It also means git never holds the token.
+          # no custom author, committer or signature. It also means git never
+          # holds the token — there is no git here at all.
           #
           # Blob, tree and commit first, the branch last and in one update: the
           # branch never points anywhere but at a finished commit, so an open PR
           # never passes through a state with no diff against `dev`.
           api="repos/${GITHUB_REPOSITORY}/git"
-          base=$(git rev-parse HEAD)
-          base_tree=$(git rev-parse 'HEAD^{tree}')
+
+          # The base commit comes from the other job; it goes into API paths
+          # and bodies, so it has to look like a commit ID before it is used.
+          if ! [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::base commit from the update job is not a SHA: '$BASE'"
+            exit 1
+          fi
+          base_tree=$(gh api "$api/commits/$BASE" --jq .tree.sha)
 
           # The update list is the PR's substance: what moved, and what was
           # held back for the floor ("available: … requires Rust …").
-          changes=$(grep -E '^ +(Updating|Adding|Removing|Downgrading) [^ ]+ v[0-9]' "$RUNNER_TEMP/update.log" | sed 's/^ *//' || true)
+          changes=$(grep -E '^ +(Updating|Adding|Removing|Downgrading) [^ ]+ v[0-9]' "$LOG" | sed 's/^ *//' || true)
 
           # jq builds every request body, so neither the lockfile nor the update
           # list is ever spliced into JSON by hand.
-          blob=$(jq -n --rawfile lock Cargo.lock '{content: ($lock | @base64), encoding: "base64"}' \
+          blob=$(jq -n --rawfile lock "$LOCK" '{content: ($lock | @base64), encoding: "base64"}' \
             | gh api -X POST "$api/blobs" --input - --jq .sha)
           tree=$(jq -n --arg base_tree "$base_tree" --arg blob "$blob" \
             '{base_tree: $base_tree, tree: [{path: "Cargo.lock", mode: "100644", type: "blob", sha: $blob}]}' \
             | gh api -X POST "$api/trees" --input - --jq .sha)
-          jq -n --arg tree "$tree" --arg base "$base" --arg changes "$changes" \
+          jq -n --arg tree "$tree" --arg base "$BASE" --arg changes "$changes" \
             '{tree: $tree, parents: [$base],
               message: ("chore(deps): refresh Cargo.lock\n\nWeekly cargo update against dev, held to the rust-version floor.\n\n" + $changes)}' \
             | gh api -X POST "$api/commits" --input - > "$RUNNER_TEMP/commit.json"
