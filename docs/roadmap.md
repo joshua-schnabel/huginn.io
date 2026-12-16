@@ -70,35 +70,14 @@ From a review of the workflows and the repository settings on 2026-12-12. It
 found no way for a fork pull request, or a branch that was never merged, to
 reach a secret. What it did find is below, most serious first. It is not
 recorded as a pass in [`security-audit.md`](security-audit.md); an item that is
-fixed leaves this list, and its CHANGELOG entry carries the reasoning — the
-SBOM moving out of `release.yml`'s `github-release` was the first.
+fixed leaves this list, and its CHANGELOG entry carries the reasoning. All
+six findings are done: the SBOM out of the write-token job, release commits
+signed by the app, build provenance and immutable releases, one release app
+recorded as a decided trade in [`ci-cd.md`](ci-cd.md#where-the-secrets-live),
+`lockfile-maintenance.yml` split, and `publish`'s digest files validated. What
+remains is below.
 
-**Decide whether one release app is enough.** The same key sits in `release`
-and in `release-tag`, so restricting `release-tag` to `main` separates nothing:
-any job that reaches `release` can mint a token that passes the tag ruleset.
-Together with auto-merge, no required review, and required checks that are
-defined by the pull request's own copy of the workflows, holding that key
-amounts to write access to `main`. Either split it into a tagging app and a
-pull-request app, or write the equivalence down in
-[`ci-cd.md`](ci-cd.md#where-the-secrets-live) as the decided trade.
-**Make a published image verifiable.** Docker Hub tags can be overwritten, and
-`DOCKERHUB_TOKEN` is reachable from `dev` as well as `main`. The only anchor is
-the digest in the tag's annotation and in the release notes, and a GitHub
-Release can be edited after the fact. Two steps: a build provenance attestation
-for the manifest digest in `publish`, and the repository's immutable-releases
-setting. The second needs `release.yml` to attach the test report and the SBOM
-before the release is published rather than after, or the uploads will be
-refused.
-
-**Split `lockfile-maintenance.yml` into two jobs.** Its comment relies on the
-app token being minted after `cargo update`, but ordering inside one job is not
-isolation: the toolchain action and the toolchain it installs run earlier on
-the same machine and could tamper with every later step. Run `cargo update` in
-a job without an environment, pass `Cargo.lock` and the update log on as an
-artefact, and keep the `maintenance` environment for a job that runs only `gh`
-and `jq`.
-
-**Accepted, and worth a second look when the above is done.** Dependabot
+**Accepted, and worth a second look now that the above is done.** Dependabot
 auto-merges patch and minor updates of crates and base images, and the dispatch
 release merges itself, so no person reads dependency code before it ships; the
 cooldown only buys time. `cargo-deny` is installed unpinned in `ci.yml` and

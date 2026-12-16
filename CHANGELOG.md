@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **`lockfile-maintenance.yml` keeps the toolchain and the maintenance app's key on different machines.** It ran as one job in the `maintenance` environment: `dtolnay/rust-toolchain` installed Rust and `cargo update` ran, then the app token was minted — later in time, but on a machine the toolchain action had already run on, which could have tampered with every later step. Now `update` installs the toolchain and resolves with no environment and a read-only token, and hands `Cargo.lock` and the update log on as an artefact; `propose`, the only job in `maintenance`, has no checkout and no third-party action, checks the base commit's format, and commits through the API as before.
 - **`publish` checks the digest files before using them.** The per-arch digests reach `publish` as the *names* of artefact files matching `digests-*`, and went unchecked into `docker buildx imagetools create`, in the job that holds `DOCKERHUB_TOKEN`. It now requires exactly two files, each named by 64 lowercase hex characters, and passes them as quoted arguments; anything else stops the job before a manifest is written. No practical attack was known — only a job in the same run can upload such an artefact.
 
 ## [1.1.5] - 2026-12-16

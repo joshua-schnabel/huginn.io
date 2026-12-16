@@ -567,7 +567,9 @@ repository secret. In the other order the jobs that need it fail until it is
 set again.
 
 **The `maintenance` environment** (Settings → Environments), for
-`lockfile-maintenance.yml`. Its deployment-branch rule allows **`main` only** —
+`lockfile-maintenance.yml`'s `propose` job — not its `update` job, which
+installs the toolchain and runs `cargo update` without an environment. Its
+deployment-branch rule allows **`main` only** —
 a scheduled run always starts from the default branch, so nothing legitimate is
 turned away, and a workflow file edited on a feature branch cannot reach the
 key. No required reviewers: the job runs weekly, and the PR it opens is where
