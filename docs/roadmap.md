@@ -98,12 +98,6 @@ a job without an environment, pass `Cargo.lock` and the update log on as an
 artefact, and keep the `maintenance` environment for a job that runs only `gh`
 and `jq`.
 
-**Validate the digest files in `publish`.** It downloads every artefact
-matching `digests-*` and word-splits the file names into
-`docker buildx imagetools create`. No practical attack was found, but any job
-in the run can upload an artefact under that pattern. Require exactly one file
-per architecture, each name sixty-four hex characters, before using them.
-
 **Accepted, and worth a second look when the above is done.** Dependabot
 auto-merges patch and minor updates of crates and base images, and the dispatch
 release merges itself, so no person reads dependency code before it ships; the

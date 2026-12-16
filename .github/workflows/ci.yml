@@ -894,11 +894,32 @@ jobs:
         env:
           REPO: ${{ vars.DOCKERHUB_USERNAME }}/huginn
         run: |
+          # The file *names* are the per-arch digests the push job recorded, and
+          # they go straight into a registry command in the job that holds
+          # DOCKERHUB_TOKEN. Checked rather than trusted: exactly one per
+          # architecture, each 64 lowercase hex characters. Anything else —
+          # a third artefact matching `digests-*`, a stray file — stops the
+          # job before the manifest is written.
+          shopt -s nullglob
+          files=(*)
+          if [ "${#files[@]}" -ne 2 ]; then
+            echo "::error::expected 2 digest files (amd64, arm64), found ${#files[@]}: ${files[*]}"
+            exit 1
+          fi
+          refs=()
+          for f in "${files[@]}"; do
+            if ! [[ "$f" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::digest file name is not a sha256 digest: '$f'"
+              exit 1
+            fi
+            refs+=("${REPO}@sha256:${f}")
+          done
+
           # shellcheck disable=SC2046  # word-splitting is intentional: each -t
-          # and each digest must become a separate argument.
+          # must become a separate argument.
           docker buildx imagetools create \
             $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
-            $(printf "${REPO}@sha256:%s " *)
+            "${refs[@]}"
 
       # The digest of the manifest list just created — the one immutable name for
       # what this pipeline built, scanned and integration-tested. It is recorded
