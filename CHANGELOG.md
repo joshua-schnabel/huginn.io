@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A rate-limited vulnerability-DB download no longer fails the image gate.** Trivy lists mirror.gcr.io and ghcr.io for its DB but falls back only on errors it classes as temporary, and a 429 on the layer fetch is not one; on 2026-12-16 that turned #163's image gate red with ghcr.io never tried. The first scan in `ci.yml`'s `scan` job, which downloads the DB the other two reuse, now gets one retry with ghcr.io first when it fails.
+
 ## [1.1.6] - 2026-12-16
 
 ### Security

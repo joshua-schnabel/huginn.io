@@ -455,8 +455,31 @@ jobs:
           name: image-${{ env.PLATFORM_PAIR }}
           path: ${{ runner.temp }}
 
+      # This pass downloads the vulnerability DB that the two below reuse, and
+      # with exit-code 0 a DB download is the only thing that can fail it.
+      # Trivy already lists two DB repositories, mirror.gcr.io then ghcr.io,
+      # but it moves on to the second only for errors it classes as
+      # temporary — and a 429 on the layer fetch is not one of them. On
+      # 2026-12-16 that stopped the image gate of #163 with "unexpected status
+      # code 429 Too Many Requests" from mirror.gcr.io, ghcr.io never tried.
+      # So: one more attempt, ghcr.io first, and only when the first failed.
       - name: Trivy - full scan (SARIF)
+        id: full
+        continue-on-error: true
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ${{ runner.temp }}/image.tar
+          format: sarif
+          output: trivy-results.sarif
+          severity: CRITICAL,HIGH,MEDIUM
+          ignore-unfixed: false
+          exit-code: "0"
+
+      - name: Trivy - full scan (SARIF), retried from ghcr.io
+        if: steps.full.outcome == 'failure'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db:2,mirror.gcr.io/aquasec/trivy-db:2
         with:
           input: ${{ runner.temp }}/image.tar
           format: sarif
