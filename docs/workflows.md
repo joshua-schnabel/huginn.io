@@ -116,7 +116,14 @@ must not (they are the required checks). `needs` orders everything.
     `skopeo copy --all` and deletes the staging tags. It publishes **no new
     bytes**, and hands the version, the manifest digest and whether a new tag is
     due to the next job.
-13. **`tag`** (`main` only, and only for a version not yet tagged; environment
+13. **`attest`** (`if: push`; `id-token: write`, `attestations: write`) — has
+    GitHub sign SLSA build provenance for the manifest digest `publish`
+    produced, with `actions/attest-build-provenance` and nothing else: no
+    checkout, no secret. A job of its own so that the OIDC token that signs
+    attestations is out of reach of `publish`'s third-party actions. `tag`
+    needs it, so no release is tagged without provenance. Check an image with
+    `gh attestation verify oci://docker.io/<user>/huginn:<version> --repo <owner>/huginn.io`.
+14. **`tag`** (`main` only, and only for a version not yet tagged; environment
     `release-tag`) — mints a one-hour token of the release app, checks out with
     it, and pushes the git tag `vX.Y.Z`, **annotated with the manifest digest**.
     The annotation is what lets `release.yml` prove which build it is
@@ -373,9 +380,11 @@ via `workflow_dispatch` with an existing tag.
    `main`, then creates the Release: notes from the version's `CHANGELOG.md`
    section, container pull commands, the manifest digest (best-effort), and the
    test summary if there is one. `0.x` and any `-prerelease` are flagged
-   pre-release. Attaches the test report and the SBOM from the two read-only
-   jobs. Its only actions are `actions/checkout` and
-   `actions/download-artifact`. Idempotent throughout.
+   pre-release. The Release is created as a **draft**, gets the test report
+   and the SBOM from the two read-only jobs, and is published only then, so
+   immutable releases never see an upload after publishing. A re-run refreshes
+   a leftover draft and leaves a published Release alone. Its only actions are
+   `actions/checkout` and `actions/download-artifact`.
 5. **`prepare-dev`** — merges `main` back into `dev` and opens an
    **auto-merging PR into `dev`** (merge commit, for the ancestry) that reopens
    a fresh `## [Unreleased]` through `scripts/reopen-changelog.sh`, repoints the

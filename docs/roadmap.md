@@ -73,6 +73,14 @@ recorded as a pass in [`security-audit.md`](security-audit.md); an item that is
 fixed leaves this list, and its CHANGELOG entry carries the reasoning — the
 SBOM moving out of `release.yml`'s `github-release` was the first.
 
+**Decide whether one release app is enough.** The same key sits in `release`
+and in `release-tag`, so restricting `release-tag` to `main` separates nothing:
+any job that reaches `release` can mint a token that passes the tag ruleset.
+Together with auto-merge, no required review, and required checks that are
+defined by the pull request's own copy of the workflows, holding that key
+amounts to write access to `main`. Either split it into a tagging app and a
+pull-request app, or write the equivalence down in
+[`ci-cd.md`](ci-cd.md#where-the-secrets-live) as the decided trade.
 **Make a published image verifiable.** Docker Hub tags can be overwritten, and
 `DOCKERHUB_TOKEN` is reachable from `dev` as well as `main`. The only anchor is
 the digest in the tag's annotation and in the release notes, and a GitHub
