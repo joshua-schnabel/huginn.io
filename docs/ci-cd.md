@@ -669,10 +669,22 @@ auto-merges patch and minor bumps of crates and base images — a base image's
 bump read from the Dockerfile's diff, because `fetch-metadata` misreads a
 `FROM` with tag and digest; a group containing
 a major waits for review, so you review exactly when a breaking bump is present.
-**GitHub Actions updates always wait for review**: an action runs inside the
-jobs that hold `DOCKERHUB_TOKEN` and the release app's key, and a compromised release
-would otherwise run there unread. Security updates are not
-grouped and not delayed by the cooldown.
+GitHub Actions updates come monthly, in two groups. **GitHub's own**
+(`actions/*`, `github/*`) are auto-merged like crates; **third-party actions
+always wait for review**: an action runs inside the jobs that hold
+`DOCKERHUB_TOKEN` and the release app's key, and a compromised release would
+otherwise run there unread. Security updates are not grouped and not delayed by
+the cooldown.
+
+**Automatic patch releases.** Every Friday `release-dispatch.yml` releases a
+patch on its own when, since the last release, only `Cargo.lock` or the
+`Dockerfile` moved on `dev` and CI and Security are green for `dev`'s head. It
+writes the changelog entry itself. A change to source, a `Cargo.toml` or
+`config/` waits for the maintainer; so does every minor or major. The price,
+accepted on 2026-12-17: dependency code reaches the published image with nobody
+having read it. The cooldowns and the gates — strict on the release into
+`main` — lower that risk; they do not recognise a well-disguised malicious
+crate.
 
 Dependabot's cargo updates reach **direct** dependencies only, and it learns of
 advisories from the GitHub Advisory Database, which does not carry every RustSec

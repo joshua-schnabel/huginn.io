@@ -292,8 +292,8 @@ nothing else. Use them without asking in these cases:
   It separates rate limits and flaky tests from real defects and new
   advisories.
 - `dependabot-reviewer`: for every Dependabot PR that is not auto-merged —
-  above all `github-actions` bumps, which never are. Its verdict informs
-  the maintainer's review and does not replace it.
+  above all third-party `github-actions` bumps, which never are. Its verdict
+  informs the maintainer's review and does not replace it.
 - `workflow-auditor`: before reporting as ready any PR that touches
   `.github/workflows/`, or a script a workflow runs. Its rules are the
   findings of the pipeline review, so a fixed class of bug stays fixed.

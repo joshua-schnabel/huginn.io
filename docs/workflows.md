@@ -16,7 +16,7 @@ The pipeline's rationale is [`ci-cd.md`](ci-cd.md); cutting a release is
 | `dependabot-auto-merge.yml` | Dependabot PRs | Retarget security updates onto `dev`; auto-merge patch and minor bumps |
 | `lockfile-maintenance.yml` | weekly · daily · manual | Full `cargo update` against `dev`, held to the MSRV floor, as one signed PR; auto-merged after a three-day cooldown |
 | `release.yml` | `v*.*.*` tag push · manual | GitHub Release, SBOM, test report, housekeeping PR |
-| `release-dispatch.yml` | manual, owner-only | One-click release: pick patch/minor/major |
+| `release-dispatch.yml` | manual, owner-only · weekly | One-click release: pick patch/minor/major; on its own, a patch when only dependencies moved |
 | `dev-catchup.yml` | hourly · manual | Start CI and Security on `dev` for a commit no push started them for |
 
 Dependency updates are configured in `.github/dependabot.yml` — one grouped PR
@@ -310,7 +310,11 @@ the step that token.
   and same suffix (`-slim`) is a minor; anything else — another image name such
   as a new Debian release, another suffix, a file besides the Dockerfile, a line
   that does not parse — is left for review.
-- **GitHub Actions** updates are never auto-merged, whatever their size. An
+- **GitHub's own actions** (`actions/*`, `github/*`) are auto-merged like crates,
+  when every name in `fetch-metadata`'s `dependency-names` is one of them.
+  `dependabot.yml` groups them apart from the rest, monthly. Decided on
+  2026-12-17: their publisher is the platform that already holds every secret.
+- **Third-party GitHub Actions** updates are never auto-merged, whatever their size. An
   action runs inside the jobs that hold credentials (`push` and `publish` with
   `DOCKERHUB_TOKEN`; `tag`, `prepare-dev` and `release-dispatch` with the release
   app's key; `lockfile-maintenance`'s `propose` with the maintenance app's); a
@@ -476,7 +480,8 @@ via `workflow_dispatch` with an existing tag.
 
 ## `release-dispatch.yml` — one-click release, owner-only
 
-**Runs on** manual `workflow_dispatch` with a `bump` input
+**Runs on** a weekly schedule (Fridays) for an automatic patch release, and on
+manual `workflow_dispatch` with a `bump` input
 (`patch`/`minor`/`major`), **started on `main`**. It releases `dev` regardless —
 it checks `dev` out — but its job takes the `release` environment, which admits
 `main` and `v*.*.*` tags only, so a run started on `dev` gets no secrets.
@@ -497,6 +502,16 @@ it checks `dev` out — but its job takes the `release` environment, which admit
   The commit is made locally and recreated through the Git database API by
   `scripts/push-signed.sh`, so GitHub signs it as the app. Without the app the
   job fails before anything is pushed.
+
+- **On the schedule**, the owner check is skipped — a schedule runs `main`'s
+  copy of the file, which only a reviewed merge changes — and
+  `scripts/auto-release-check.sh` decides first, before any token is minted.
+  It releases a patch only when, since the newest tag, `Cargo.lock` or the
+  `Dockerfile` changed, nothing under `huginn/`, `crates/` or `config/` and no
+  `Cargo.toml` did, and the newest push or dispatch run of `ci.yml` and
+  `security.yml` on `dev` succeeded for `dev`'s head. It then adds a
+  `Dependencies updated` entry under `### Changed` listing the crates (old →
+  new) and base images that moved. Otherwise it logs why and stops, green.
 
 From the merge on, the normal path takes over. It is an entry point, not a second
 release path: it produces the same PR the manual flow does, and every gate still

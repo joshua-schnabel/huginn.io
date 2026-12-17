@@ -35,7 +35,16 @@ flow below (image → tag → GitHub Release → dev reopened). You don't touch 
 version number at all.
 
 > It refuses to run if `## [Unreleased]` is empty (nothing to release) or if the
-> computed tag already exists. Only the **repository owner** can run it.
+> computed tag already exists. Only the **repository owner** can run it by hand.
+
+**Without you.** The same workflow runs every Friday on a schedule and releases
+a **patch** by itself when `scripts/auto-release-check.sh` finds that, since the
+last tag, only `Cargo.lock` or the `Dockerfile` changed on `dev` — no source,
+no `Cargo.toml`, nothing under `config/` — and that CI and Security are green
+for `dev`'s head commit. It writes the `Dependencies updated` changelog entry
+itself, listing the crates and base images that moved. Anything else on `dev`
+waits for a release you start, and the run log says what it waited for. A
+failure on the way is reported by `watchdog.yml`.
 
 ---
 
