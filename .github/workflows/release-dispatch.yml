@@ -7,13 +7,26 @@ name: Release (dispatch)
 # ci.yml publishes the image (DockerHub + ghcr) and tags vX.Y.Z, then
 # release.yml creates the GitHub Release and reopens the changelog on dev.
 #
-# Only the repository owner may run it (the first step asserts this). The
+# ── Automatic patch releases ─────────────────────────────────────────────
+# Weekly, the schedule below runs the same job without anyone pressing the
+# button: scripts/auto-release-check.sh decides whether `dev` holds only
+# dependency and base-image updates and is green, and if so writes the
+# changelog entry itself and releases a patch. A feature, a manifest change or
+# an MSRV raise on `dev` waits for the maintainer — the script names what it
+# waits for. Decided by the maintainer on 2026-12-17, knowing the price:
+# dependency code reaches the published image with nobody having read it. The
+# cooldowns and the gates lower that risk; they do not recognise a
+# well-disguised malicious crate. A release into `main` keeps every gate strict.
+#
+# Only the repository owner may start it by hand (the first step asserts this). The
 # commit, the branch and the PR go through a release-app token — GitHub signs
 # the commit as the app, and the PR starts CI and can auto-merge; see
 # scripts/push-signed.sh and docs/ci-cd.md. Without the app the job fails
 # before anything is pushed.
 
 on:
+  schedule:
+    - cron: "41 7 * * 5"   # Fridays: after the week's updates and the lockfile cooldown
   workflow_dispatch:
     inputs:
       bump:
@@ -22,9 +35,11 @@ on:
         options: [patch, minor, major]
         default: patch
 
-# The writes come from the release app's token; GITHUB_TOKEN only reads.
+# The writes come from the release app's token; GITHUB_TOKEN only reads —
+# the repository, and the run list the automatic check needs.
 permissions:
   contents: read
+  actions: read
 
 jobs:
   release:
@@ -40,7 +55,10 @@ jobs:
     environment: release
     timeout-minutes: 10
     steps:
+      # A schedule has no one who pressed a button; it runs main's copy of
+      # this file, which only a reviewed merge can change.
       - name: Verify triggering actor is the repository owner
+        if: github.event_name == 'workflow_dispatch'
         env:
           ACTOR: ${{ github.actor }}
           OWNER: ${{ github.repository_owner }}
@@ -56,6 +74,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Is an automatic patch release due?
+        id: auto
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: bash scripts/auto-release-check.sh
+
       # ── Commit signing ────────────────────────────────────────────────────
       # `dev` and `main` both carry a `required_signatures` rule; an unsigned
       # commit opens a PR whose checks go green and whose merge button stays
@@ -65,6 +91,7 @@ jobs:
       # release app. Until 2026-12 it was signed with a GPG key registered on
       # the maintainer's account; no credential here acts as the maintainer now.
       - name: Set a local commit identity
+        if: github.event_name == 'workflow_dispatch' || steps.auto.outputs.due == 'true'
         run: |
           # Never published: push-signed.sh sends no author or committer, so
           # GitHub records the app. This only lets `git commit` run.
@@ -79,6 +106,7 @@ jobs:
       # The action's post step revokes the token when the job ends.
       - name: Mint a one-hour app token
         id: app
+        if: github.event_name == 'workflow_dispatch' || steps.auto.outputs.due == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
@@ -88,9 +116,12 @@ jobs:
           permission-pull-requests: write
 
       - name: Compute version, stamp changelog, open release PR
+        if: github.event_name == 'workflow_dispatch' || steps.auto.outputs.due == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          BUMP: ${{ inputs.bump }}
+          # A scheduled run has no inputs and only ever releases a patch.
+          BUMP: ${{ inputs.bump || 'patch' }}
+          TRIGGER: ${{ github.event_name }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
           set -euo pipefail
@@ -170,9 +201,11 @@ jobs:
           # branch is created (or moved) to it.
           bash scripts/push-signed.sh "$BR"
 
+          ORIGIN="Automated"
+          [ "$TRIGGER" = schedule ] && ORIGIN="Automatic, scheduled (only dependencies or base images changed since the last release)"
           gh pr create --base main --head "$BR" \
             --title "release: v${N}" \
-            --body "Automated **${BUMP}** release. Merges to main once checks pass; the pipeline then publishes the image (DockerHub + ghcr), tags v${N}, and creates the GitHub Release."
+            --body "${ORIGIN} **${BUMP}** release. Merges to main once checks pass; the pipeline then publishes the image (DockerHub + ghcr), tags v${N}, and creates the GitHub Release."
           # A merge commit, not a squash: `dev → main` is the one place this
           # repository keeps history (docs/CONTRIBUTING.md). Squashing here would
           # give main a single commit whose parents dev never shares, and the
