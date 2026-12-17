@@ -306,7 +306,10 @@ nothing else. Use them without asking in these cases:
 Only on the maintainer's request, because it runs on the most expensive
 model: `security-auditor`, a full audit pass for `docs/security-audit.md`.
 Suggest it before a minor or major release, or after large changes to the
-probe result path, the listeners, the container or the pipeline.
+probe result path, the listeners, the container or the pipeline. This
+repository is public: an unfixed CRITICAL or HIGH finding goes to the
+maintainer and into a private security advisory, never into a commit, PR or
+issue before a release contains the fix.
 
 ---
 
