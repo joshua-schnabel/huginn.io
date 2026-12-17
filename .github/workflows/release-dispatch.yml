@@ -101,6 +101,12 @@ jobs:
           # grep: it validates SemVer before printing, and this value reaches a
           # shell, a branch name and a git tag.
           TAG_V=$(git tag -l 'v*' --sort=-v:refname | head -1 | sed 's/^v//')
+          # Same SemVer pattern as scripts/changelog-version.sh. Only the release
+          # app can create v* tags, but this value reaches arithmetic below.
+          if [ -n "$TAG_V" ] && ! printf '%s' "$TAG_V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
+            echo "::error::the newest v* tag is not SemVer; refusing to bump from it"
+            exit 1
+          fi
           CL_V=$(bash scripts/changelog-version.sh || true)
           BASE=$(printf '%s\n%s\n' "$TAG_V" "$CL_V" | grep -E '^[0-9]' | sort -V | tail -1 || true)
           [ -z "$BASE" ] && BASE=0.0.0

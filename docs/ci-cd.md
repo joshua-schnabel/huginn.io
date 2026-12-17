@@ -117,12 +117,18 @@ every `github.ref == 'refs/heads/dev'` check silently reads false. A job with
 | Image · Trivy blocking scan | yes 🚫 | yes 🚫 | yes 🚫 | — |
 | Image · System integration test | yes 🚫 | yes | yes | — |
 | Release · Publish → Docker Hub + ghcr | — | `:dev` + `:x.y.z-dev` | `:latest` + `:x.y.z` | — |
+| Release · Attest provenance | — | yes | yes | — |
+| Release · Tag (`vX.Y.Z`, release app) | — | — | new version only | — |
 | GitHub Release + housekeeping PR | — | — | — | yes |
 
 🚫 blocks · 🚫* Semgrep blocks only on ERROR-severity findings; ShellCheck and
 actionlint block on any finding · 🚫† enforced only on a PR whose base is `main`
 · ➖ runs as a deliberate no-op rather than skipping, because `Source gate`
 counts anything that is not `success` as a failure.
+
+A `workflow_dispatch` of `ci.yml` on `dev` — by hand, or by `dev-catchup.yml`
+for a commit whose push started nothing — runs the "push dev" column. On any
+other ref a dispatch runs the gates and publishes nothing.
 
 **Everything marked 🚫 blocks through one of the three gates**, never by being
 named in the ruleset itself — "Repository settings" below says why, and which
@@ -180,7 +186,9 @@ the repository; `tag` holds `contents: read` and writes with the release app's
 token, which is minted with `contents: write` alone; the Trivy and Semgrep jobs
 need `security-events: write` for the SARIF upload, and in `security.yml` that
 permission is scoped to the Semgrep job alone
-— ShellCheck and actionlint only read the tree.
+— ShellCheck and actionlint only read the tree. `dev-catchup.yml` holds
+`actions: write` to dispatch `ci.yml` and `security.yml` on `dev`, and runs
+nothing but `gh`.
 
 ### Where the secrets live
 
@@ -235,8 +243,12 @@ What this does and does not protect against:
   to `main`. A second app — one for tags, one for pull requests — would not
   change that reach, because both environments admit only `main` (and `release`
   also release tags, which only the app can create): reaching either key already
-  means running code that was merged to `main`, at which point the attacker
-  writes to `main` anyway. Decided in 2026-12 as not worth a second app to
+  means running code that was merged to a protected branch, at which point the
+  attacker writes to `main` anyway. That branch is not only `main`:
+  `prepare-dev` and `release-dispatch` check out `dev` and run its
+  `scripts/*.sh` with the app token, so a change merged to `dev` reaches the key
+  at the next release. `dev` sits behind the same rulesets, so the bar is the
+  same. Decided in 2026-12 as not worth a second app to
   install, configure and rotate. Revisit it if either environment ever admits a
   ref that is not merged code.
 - **A merged pull request runs with what its branch is allowed.** Changes under

@@ -108,10 +108,11 @@ jobs:
       # point the event payload still says `main`.
       #
       # GitHub Actions updates are never auto-merged. An action is code that
-      # runs inside the jobs that hold credentials — `push` and `publish` run
-      # six of them with DOCKERHUB_TOKEN, `tag` two with the release app's
-      # token — while
-      # a crate or a base image only ever runs in jobs that hold none. SHA
+      # runs inside the jobs that hold credentials — `push` and `publish` with
+      # DOCKERHUB_TOKEN; `tag`, `prepare-dev` and `release-dispatch` with the
+      # release app's key; lockfile-maintenance's `propose` with the maintenance
+      # app's — while a crate or a base image only ever runs in jobs that hold
+      # none. SHA
       # pinning does not help against a malicious new release, because
       # Dependabot proposes its SHA itself, and the cooldown only buys time.
       # Auto-merged, such a release would reach `dev` with no human having read
@@ -123,6 +124,11 @@ jobs:
       # Recognised by the branch, `dependabot/github_actions/…`: that is the
       # spelling Dependabot uses for it (see #113), and it does not depend on
       # how fetch-metadata spells the ecosystem.
+      #
+      # The merge GitHub performs later counts as GITHUB_TOKEN's, because this
+      # token enabled it, so the push to `dev` starts no workflow. A Dependabot
+      # run has no other token: GitHub gives it no Actions or environment
+      # secrets. dev-catchup.yml dispatches the runs the merge did not start.
       - name: Enable auto-merge (patch/minor, not GitHub Actions)
         if: >-
           github.event.pull_request.base.ref == 'dev' &&
