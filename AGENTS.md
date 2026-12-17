@@ -276,14 +276,21 @@ back.
 
 ### Subagents
 
-Project agents live in `.claude/agents/`. Both are read-only and run on a
-small model, so the long output of their checks stays out of the main
-conversation. Use them without asking in these cases:
+Project agents live in `.claude/agents/`. All are read-only and run on a
+smaller model than the main conversation, so the long output of their checks
+stays out of it. They report; they never fix, rerun or merge. Use them
+without asking in these cases:
 
 - `release-verifier`: once `release.yml` for a version has finished.
 - `changelog-guard`: after merging `main` into a branch, and before reporting
   a PR that touches `CHANGELOG.md` or `docs/roadmap.md` as ready. Git has
   filed new entries under a just-released section more than once, silently.
+- `ci-triage`: when a run fails, before deciding whether to rerun or fix it.
+  It separates rate limits and flaky tests from real defects and new
+  advisories.
+- `dependabot-reviewer`: for every Dependabot PR that is not auto-merged —
+  above all `github-actions` bumps, which never are. Its verdict informs
+  the maintainer's review and does not replace it.
 
 ---
 
