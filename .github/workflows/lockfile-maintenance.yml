@@ -219,8 +219,12 @@ jobs:
           # old one must not carry over to it — GitHub keeps auto-merge enabled
           # across a push from an account with write access. Disabled first,
           # and if that fails the branch is not moved.
-          if [ "$(gh pr view "$BRANCH" --json state,autoMergeRequest \
-                 --jq 'select(.state == "OPEN") | .autoMergeRequest != null' 2>/dev/null)" = "true" ]; then
+          # `gh pr list` answers "no PR" with [] and fails on an API error, so
+          # a failed query stops the job instead of reading as "not enabled".
+          armed=$(gh pr list --head "$BRANCH" --base dev --state open \
+                    --json autoMergeRequest,isCrossRepository \
+                    --jq '[.[] | select(.isCrossRepository | not) | select(.autoMergeRequest != null)] | length')
+          if [ "$armed" != 0 ]; then
             gh pr merge --disable-auto "$BRANCH"
             echo "Disabled auto-merge; the new commit waits its own three days."
           fi
@@ -274,10 +278,22 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
+          # The commit is read from this repository's branch, and the PR must
+          # be this repository's own with that same head. `gh pr list --head`
+          # matches a branch NAME, so a fork PR from a branch called
+          # `maintenance/lockfile` would otherwise be picked — and its tree is
+          # what `recheck` checks out.
+          branch_sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/maintenance/lockfile" \
+                         --jq .object.sha 2>/dev/null || true)
+          if [ -z "$branch_sha" ]; then
+            echo "No proposal branch."; exit 0
+          fi
           pr=$(gh pr list --head maintenance/lockfile --base dev --state open \
-                 --json number,headRefOid,autoMergeRequest --jq '.[0] // empty')
+                 --json number,headRefOid,autoMergeRequest,isCrossRepository \
+               | jq -c --arg sha "$branch_sha" \
+                   '[.[] | select((.isCrossRepository | not) and .headRefOid == $sha)][0] // empty')
           if [ -z "$pr" ]; then
-            echo "No open proposal."; exit 0
+            echo "No open proposal from this repository at $branch_sha."; exit 0
           fi
           if [ "$(jq -r '.autoMergeRequest != null' <<< "$pr")" = "true" ]; then
             echo "Auto-merge is already enabled."; exit 0
@@ -311,10 +327,24 @@ jobs:
     permissions:
       contents: read
     steps:
+      # The script comes from this workflow's own commit; the proposal and
+      # `dev` are only data, in subdirectories, so nothing on the proposal
+      # branch runs here.
+      - name: Check out this workflow's commit, without a credential
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Check out the proposal, without a credential
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.due.outputs.sha }}
+          path: proposal
+          persist-credentials: false
+      - name: Check out dev, without a credential
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: dev
+          path: base
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
@@ -322,10 +352,8 @@ jobs:
       - name: Install cargo-deny
         run: cargo install cargo-deny --locked
       - name: Nothing new since the gates ran
-        run: |
-          git fetch --no-tags --depth=1 origin dev
-          git worktree add --detach "$RUNNER_TEMP/base" FETCH_HEAD
-          bash scripts/deny-new-advisories.sh "$RUNNER_TEMP/base/Cargo.toml" -D yanked
+        working-directory: proposal
+        run: bash "$GITHUB_WORKSPACE/scripts/deny-new-advisories.sh" "$GITHUB_WORKSPACE/base/Cargo.toml" -D yanked
 
   enable:
     name: Enable auto-merge

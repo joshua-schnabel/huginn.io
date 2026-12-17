@@ -168,7 +168,7 @@ jobs:
     steps:
       # Depth 2, for the comparison base: HEAD^1 is the base branch's tip in a
       # pull request's merge commit, and the previous `dev` on a push or a
-      # dispatch, because every change reaches `dev` as one squash commit.
+      # dispatch — the first parent of a squash or a merge commit alike.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

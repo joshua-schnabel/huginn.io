@@ -585,13 +585,13 @@ repository secret. In the other order the jobs that need it fail until it is
 set again.
 
 **The `maintenance` environment** (Settings → Environments), for
-`lockfile-maintenance.yml`'s `propose` job — not its `update` job, which
-installs the toolchain and runs `cargo update` without an environment. Its
+`lockfile-maintenance.yml`'s `propose` and `enable` jobs — not `update` or
+`recheck`, which install the toolchain and run without an environment. Its
 deployment-branch rule allows **`main` only** —
 a scheduled run always starts from the default branch, so nothing legitimate is
 turned away, and a workflow file edited on a feature branch cannot reach the
-key. No required reviewers: the job runs weekly, and the PR it opens is where
-the review happens.
+key. No required reviewers: the jobs run unattended, and the PR is merged after
+a three-day cooldown and a recheck rather than a review.
 
 | Kind | Name | Value |
 |---|---|---|
