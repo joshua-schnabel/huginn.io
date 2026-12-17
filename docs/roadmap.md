@@ -61,73 +61,26 @@ the image. Check again quarterly; the comment at the Semgrep pin says how.
 ## Self-maintenance
 
 The goal, set by the maintainer on 2026-12-17: the project keeps itself current,
-and a person is involved only when something is wrong. An analysis of the
-pipeline and its run history that day found it does not do so yet. Between
-2026-08-16 and 2026-10-29, and again between 2026-11-01 and 2026-12-11, no
-update reached `dev`. Nothing below is built. The order is the proposed order,
-one pull request per group.
+and a person is involved only when something is wrong. Most of what kept it
+from doing so has been built: gates into `dev` that fail only on what a change
+introduces, Docker bumps classified from the Dockerfile, the lockfile PR
+auto-merged after a cooldown, deprecations as warnings, a daily watchdog issue,
+a daily scan of the published images, a weekly automatic patch release, and
+GitHub's own actions auto-merged. [`workflows.md`](workflows.md) has each.
+What is left:
 
-### 1. Remove the deadlocks
-
-- [ ] **A pull request fails only on advisories it introduces.** `cargo deny
-  check` in `ci.yml` fails every pull request once an advisory hits a crate
-  already on `dev`, including the ones that have nothing to do with it, and
-  Dependabot does not propose transitive crates. `h2` (RUSTSEC-2026-0258) did
-  this in autumn, `chrono` and `url` in November. Compare advisories with the
-  base branch; keep bans, licences and sources blocking as they are.
-  `advisories.yml` keeps reporting what is already there. The Trivy gate has the
-  same shape: a new fixable CVE in the base image blocks everything. So do the
-  two expiry checks, on 2027-01-31 (see [Next](#next)).
-- [ ] **Recognise Docker bumps.** `dependabot-auto-merge.yml` trusts
-  fetch-metadata's `update-type`, which is wrong when `FROM` carries a tag and a
-  digest: `null` or `semver-major` for a minor bump of `rust`. #132 was green
-  for 26 days and #100 was green too; neither had auto-merge enabled. Derive
-  the bump from the `FROM` lines, and treat a digest-only change as a patch.
-- [ ] **Merge the lockfile PR after a cooldown.** `lockfile-maintenance.yml`
-  leaves it to a person because `cargo update` has no cooldown. Enabling
-  auto-merge once the proposed lockfile is three days old gives it the wait
-  Dependabot's updates get. The weekly rebuild must not reset or bypass that
-  wait, and the workflow's "Not auto-merged" comment and PR text change with it.
-- [ ] **Deprecations warn instead of failing.** Clippy's `-D warnings` turned a
-  `rustls` deprecation into a red #129 and #136. Allow only `deprecated` through
-  as a warning. `AGENTS.md` §5, `.cargo/config.toml` and the advisory summary in
-  `advisories.yml` name the same command.
 - [ ] **Stop requiring up-to-date branches on `dev`** (repository setting, the
   maintainer's to change). The ruleset is strict, and neither GitHub's
   auto-merge nor, by its documentation, Dependabot updates a branch that is
-  merely behind. #78 waited 22 hours after #77 merged, probably for this reason.
-  `main` stays strict.
-
-### 2. Report problems, and only problems
-
-- [ ] **A daily watchdog that maintains one issue**, assigned to the maintainer,
-  updated in place and closed when the problem is gone. `advisories.yml` was
-  red 24 days running, from 2026-11-18 to 2026-12-11, and the only signal was
-  one mail per run. It covers: an update PR open too long, a red `dev`, an
-  advisory with no fix, a suppression close to its expiry, a failed release.
-- [ ] **Scan the published image on a schedule.** Trivy runs only on a push or a
-  pull request, so a CVE published afterwards goes unseen until the next one.
-
-### 3. Get updates to users
-
-- [ ] **A weekly patch release when only dependencies or the base image moved**
-  and `dev` is green. `release-dispatch.yml` needs the owner to start it and
-  refuses an empty `## [Unreleased]`, which is exactly what dependency bumps
-  leave. The workflow writes the changelog entry itself. Features on `dev` still
-  wait for the maintainer, and so does raising the MSRV, which is never a patch.
-
-### Decisions still open
-
-- [ ] **Automatic releases at all.** The price is that dependency code reaches
-  the published image with nobody having read it. The cooldown and the gates
-  lower that risk; they do not recognise a well-disguised malicious crate.
-- [ ] **GitHub Actions updates.** They are never auto-merged, on purpose (#121).
-  Proposed: a separate Dependabot group for `actions/*` and `github/*` that
-  auto-merges, and third-party actions once a month for review, because some run
-  in jobs that hold credentials.
-
-Scheduled workflows run from `main`, so each of these, like `dev-catchup.yml`,
-takes effect only after a release.
+  merely behind. #78 waited 22 hours after #77 merged, probably for this reason,
+  and the lockfile PR, enabled for auto-merge three days after its commit,
+  would merge only in a week with no other merge into `dev`. `main` stays
+  strict.
+- [ ] **Watch the first cycles.** The scheduled parts — the lockfile cooldown,
+  the watchdog, the image scan, the automatic release — run from `main` and so
+  start with the first release that contains them. Check the first weekly cycle
+  end to end: a Dependabot merge, the lockfile merge, Friday's release, and a
+  watchdog issue that opens and closes.
 
 ## Pipeline hardening
 
