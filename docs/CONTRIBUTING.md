@@ -13,7 +13,7 @@ git checkout -b feature/<your-description>
 
 # Make your changes, then:
 cargo fmt --all
-cargo clippy --all-targets --all-features -- -D warnings
+cargo clippy --all-targets --all-features -- -D warnings -W deprecated
 cargo test --workspace
 cargo deny check        # supply-chain: licenses + CVEs
 

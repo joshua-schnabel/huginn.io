@@ -260,11 +260,11 @@ What this does and does not protect against:
 
 | Tool | Layer | Finds | Blocks |
 |---|---|---|---|
-| `cargo deny` | dependencies | RustSec advisories, licences, banned crates, unknown registries | every PR and push |
+| `cargo deny` | dependencies | RustSec advisories, licences, banned crates, unknown registries | every PR and push; into `dev` only advisories the change introduces |
 | Semgrep `p/rust` · `p/secrets` | source | unsafe patterns, taint flows, hardcoded secrets | ERROR severity |
 | ShellCheck | `scripts/*.sh` | quoting and expansion bugs | severity ≥ warning |
 | actionlint | workflows | unknown inputs, bad `needs`, shell errors in `run:` | any finding |
-| Trivy | image | OS and library CVEs | fixable CRITICAL/HIGH |
+| Trivy | image | OS and library CVEs | fixable CRITICAL/HIGH; into `dev` only those the new image adds |
 
 Semgrep runs twice: a full pass to SARIF that never blocks, and a blocking pass
 on ERROR severity. GitHub code scanning ignores SARIF's `suppressions` property,
@@ -292,6 +292,12 @@ still reaches the Security tab. It is meant to stay close to empty, and its
 rules say what an entry has to bring: an `expired_at`, and an argument why the
 vulnerable code cannot be reached in huginn's deployment. What it holds today is
 in the file, each entry with its reasoning.
+
+Into `dev`, both gates compare with the base and fail only on what the change
+adds; the release into `main` stays strict. Without that, a finding on
+something `dev` already carried held every update off `dev`, the one fixing it
+included — see [`workflows.md`](workflows.md#ciyml--quality-gates-and-publish) for the
+mechanics.
 
 ## Architectures
 
@@ -579,13 +585,13 @@ repository secret. In the other order the jobs that need it fail until it is
 set again.
 
 **The `maintenance` environment** (Settings → Environments), for
-`lockfile-maintenance.yml`'s `propose` job — not its `update` job, which
-installs the toolchain and runs `cargo update` without an environment. Its
+`lockfile-maintenance.yml`'s `propose` and `enable` jobs — not `update` or
+`recheck`, which install the toolchain and run without an environment. Its
 deployment-branch rule allows **`main` only** —
 a scheduled run always starts from the default branch, so nothing legitimate is
 turned away, and a workflow file edited on a feature branch cannot reach the
-key. No required reviewers: the job runs weekly, and the PR it opens is where
-the review happens.
+key. No required reviewers: the jobs run unattended, and the PR is merged after
+a three-day cooldown and a recheck rather than a review.
 
 | Kind | Name | Value |
 |---|---|---|
@@ -659,7 +665,9 @@ the two `staging-*` tags once the multi-arch manifest points at their digests.
 
 Dependabot opens one grouped PR per ecosystem — cargo, github-actions, docker —
 weekly, against `dev`, with a 3-day cooldown. `dependabot-auto-merge.yml`
-auto-merges patch and minor bumps of crates and base images; a group containing
+auto-merges patch and minor bumps of crates and base images — a base image's
+bump read from the Dockerfile's diff, because `fetch-metadata` misreads a
+`FROM` with tag and digest; a group containing
 a major waits for review, so you review exactly when a breaking bump is present.
 **GitHub Actions updates always wait for review**: an action runs inside the
 jobs that hold `DOCKERHUB_TOKEN` and the release app's key, and a compromised release
@@ -669,8 +677,9 @@ grouped and not delayed by the cooldown.
 Dependabot's cargo updates reach **direct** dependencies only, and it learns of
 advisories from the GitHub Advisory Database, which does not carry every RustSec
 one. `lockfile-maintenance.yml` covers the rest: a weekly full `cargo update`,
-held to the MSRV floor, opened as one signed PR into `dev` and left for review
-rather than auto-merged — `cargo update` has no cooldown.
+held to the MSRV floor, opened as one signed PR into `dev`, and auto-merged
+once its commit is three days old and a recheck finds no new advisory or yanked
+crate — `cargo update` has no cooldown of its own, so the wait comes after.
 
 Dependabot does **not** update `container:` or `docker run` references
 (dependabot-core#5819). The Semgrep and actionlint images in `security.yml` are
