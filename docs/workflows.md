@@ -12,6 +12,8 @@ The pipeline's rationale is [`ci-cd.md`](ci-cd.md); cutting a release is
 | `ci.yml` | every PR · push to `dev`/`main` · manual (publishes only on `dev`) | Quality gates, build-once image, publish to Docker Hub + ghcr |
 | `security.yml` | every PR · every push · manual | ShellCheck, actionlint, Semgrep SAST |
 | `advisories.yml` | daily · manual | `cargo deny check advisories` against `dev` and `main`, pushed to or not |
+| `image-scan.yml` | daily · manual | Trivy on the published `:latest` and `:dev`, pushed to or not |
+| `watchdog.yml` | daily · manual | One issue for everything that needs the maintainer; closed when all is clear |
 | `auto-pr.yml` | push to any non-protected branch | Delete mis-named branches |
 | `dependabot-auto-merge.yml` | Dependabot PRs | Retarget security updates onto `dev`; auto-merge patch and minor bumps |
 | `lockfile-maintenance.yml` | weekly · manual | Full `cargo update` against `dev`, held to the MSRV floor, as one signed PR |
@@ -228,6 +230,63 @@ never the log, where a line starting with `::` would be a workflow command.
   repository's watchers.
 - It reports; it does not block anything. The gate is still `ci.yml`, which will
   fail on the next PR for the same reason — this makes sure you hear first.
+
+## `image-scan.yml` — the daily scan of the published images
+
+**Runs** daily on a schedule, and manually. Trivy against
+`ghcr.io/<owner>/huginn:latest` and `:dev`, both platforms, with the verdict of
+`ci.yml`'s blocking pass: fixable CRITICAL/HIGH, read with the
+`.trivyignore.yaml` of the branch the image came from (`main` for `:latest`).
+
+`ci.yml` scans an image once, when it is built. A CVE published later — or a
+fix Debian ships for one, which makes an unfixable finding fixable — went
+unseen until the next push happened to scan again. This is `advisories.yml`'s
+idea applied to the image.
+
+**Gotchas**
+
+- Read from ghcr.io, the mirror: anonymous, and outside Docker Hub's pull limit.
+- A failed vulnerability-DB download gets one retry with ghcr.io first, as in
+  `ci.yml`. A finding fails both attempts.
+- It opens nothing itself. A red run is what `watchdog.yml` reports.
+
+## `watchdog.yml` — one issue, only when something is wrong
+
+**Runs** daily, after the other scheduled workflows, and manually.
+`scripts/watchdog.sh` collects what needs the maintainer and keeps **one issue**
+labelled `watchdog`, assigned to the repository owner: created when the first
+problem appears, edited in place, commented on when a new one appears (an edit
+notifies nobody), and closed with "All clear" when the list is empty.
+
+It reports:
+
+- an update PR — Dependabot's or `maintenance/lockfile` — open longer than ten
+  days;
+- the newest push or dispatch run of `ci.yml` or `security.yml` on `dev` or
+  `main` that is not green;
+- the newest run of `advisories.yml`, `image-scan.yml`,
+  `lockfile-maintenance.yml`, `dev-catchup.yml`, `release.yml` or
+  `release-dispatch.yml` failed;
+- a workflow GitHub disabled — it does that to schedules in a public repository
+  after 60 days without activity;
+- a suppression in `deny.toml` or `.trivyignore.yaml` on `dev` expiring within
+  21 days.
+
+Until 2026-12 the only signal was a mail per failed scheduled run, to whoever
+last edited its cron line: `advisories.yml` was red 24 days running,
+2026-11-18 to 2026-12-11.
+
+**Gotchas**
+
+- The issue names runs and pull requests, **never a vulnerability**. The
+  repository is public, and `AGENTS.md` keeps unfixed findings out of issues;
+  the linked run has the detail.
+- Fail-closed: the workflow list is read first and without a fallback, so an
+  API error fails the run instead of reading as "all clear". A workflow not yet
+  on `main` is skipped.
+- `scripts/watchdog.sh --dry-run` prints the issue body and touches nothing —
+  useful locally with `GH_REPO` set.
+- The issue is created with `GITHUB_TOKEN`, so it starts no workflow.
 
 ## `auto-pr.yml` — branch janitor
 

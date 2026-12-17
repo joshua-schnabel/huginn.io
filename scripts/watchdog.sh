@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+#
+# Collect what needs the maintainer, and keep one issue saying so.
+#
+# The project is meant to keep itself current and to involve a person only
+# when something is wrong. Until 2026-12 the only signal of something wrong was
+# a mail per failed scheduled run, sent to whoever last edited that cron line:
+# advisories.yml was red 24 days running, 2026-11-18 to 2026-12-11, and no issue
+# ever existed. This turns every such state into one issue, assigned to the
+# repository owner, updated in place, commented on when a new problem appears,
+# and closed when everything is clear.
+#
+# Checked, each a line in the issue:
+#   - an update PR (Dependabot, the lockfile) open longer than STALE_DAYS
+#   - the newest push or dispatch run of CI or Security on `dev` or `main` not
+#     green
+#   - the newest run of a scheduled or release workflow failed — among them
+#     advisories.yml (an advisory without a fix), image-scan.yml, release.yml
+#   - a workflow GitHub disabled, which it does to schedules in a public
+#     repository after 60 days without activity
+#   - a suppression in deny.toml or .trivyignore.yaml on `dev` that expires
+#     within EXPIRY_DAYS
+#
+# The issue names runs and pull requests, never a vulnerability: the repository
+# is public, and AGENTS.md keeps unfixed findings out of issues. The run log
+# has the detail.
+#
+# Usage: scripts/watchdog.sh [--dry-run]
+#   Needs gh (GH_TOKEN, GH_REPO) and jq. --dry-run prints the issue body and
+#   touches nothing.
+
+set -euo pipefail
+
+STALE_DAYS=${STALE_DAYS:-10}
+EXPIRY_DAYS=${EXPIRY_DAYS:-21}
+LABEL=watchdog
+TITLE="Watchdog: the pipeline needs attention"
+repo=${GH_REPO:?GH_REPO must name the repository}
+dry=false
+[ "${1:-}" = --dry-run ] && dry=true
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+found="$work/found"   # one problem per line: <key>\t<markdown>
+: > "$found"
+add() { printf '%s\t%s\n' "$1" "$2" >> "$found"; }
+
+now=$(date -u +%s)
+days_ago() { date -u -d "@$(( now - $1 * 86400 ))" +%Y-%m-%dT%H:%M:%SZ; }
+
+# ── Update PRs open too long ────────────────────────────────────────────────
+# Only the number: GitHub renders the title, and a title is text others wrote.
+gh pr list --repo "$repo" --state open --limit 100 \
+    --json number,headRefName,createdAt \
+  | jq -r --arg cutoff "$(days_ago "$STALE_DAYS")" '
+      .[] | select((.headRefName | startswith("dependabot/")) or .headRefName == "maintenance/lockfile")
+          | select(.createdAt < $cutoff)
+          | "\(.number)\t\(.createdAt[:10])"' \
+  | while IFS=$'\t' read -r number since; do
+      add "pr-$number" "Update PR #$number has been open since $since."
+    done
+
+# Every workflow GitHub knows, with its state. Read first and without a
+# fallback: a failing API call must fail the run, not read as "all clear".
+gh api "repos/$repo/actions/workflows" --paginate \
+    --jq '.workflows[] | "\(.path)\t\(.state)"' > "$work/workflow-states"
+cut -f1 "$work/workflow-states" > "$work/workflows"
+
+# ── Newest run of a workflow ────────────────────────────────────────────────
+# Prints "<conclusion>\t<url>\t<date>" for the newest completed run matching
+# the jq filter, or nothing if there is none. A workflow GitHub does not know
+# yet — one not on `main` — is skipped rather than an error.
+newest() {
+  local workflow=$1 filter=$2; shift 2
+  grep -qxF ".github/workflows/$workflow" "$work/workflows" || return 0
+  gh run list --repo "$repo" --workflow "$workflow" --limit 30 "$@" \
+      --json status,conclusion,event,url,createdAt \
+    | jq -r "map(select(.status == \"completed\") | select($filter))[0]
+             // empty | \"\(.conclusion)\t\(.url)\t\(.createdAt[:10])\""
+}
+
+# CI and Security on the two protected branches. A pull request run is not the
+# branch's state, so only push and dispatch count.
+for branch in dev main; do
+  for workflow in ci.yml security.yml; do
+    newest "$workflow" '.event == "push" or .event == "workflow_dispatch"' --branch "$branch" \
+      | while IFS=$'\t' read -r conclusion url date; do
+          case $conclusion in
+            success|skipped|neutral) ;;
+            *) add "red-$branch-$workflow" "\`$workflow\` on \`$branch\` is **$conclusion** — [run from $date]($url)." ;;
+          esac
+        done
+  done
+done
+
+# Scheduled and release workflows: their newest run, whatever started it.
+for workflow in advisories.yml image-scan.yml lockfile-maintenance.yml dev-catchup.yml \
+                release.yml release-dispatch.yml; do
+  newest "$workflow" 'true' \
+    | while IFS=$'\t' read -r conclusion url date; do
+        case $conclusion in
+          failure|timed_out|startup_failure)
+            add "failed-$workflow" "\`$workflow\` failed — [run from $date]($url)." ;;
+        esac
+      done
+done
+
+# ── Workflows GitHub switched off ───────────────────────────────────────────
+awk -F'\t' '$2 != "active"' "$work/workflow-states" \
+  | while IFS=$'\t' read -r path state; do
+      add "disabled-$path" "\`$path\` is **$state** — re-enable it on the Actions tab."
+    done
+
+# ── Suppressions close to their expiry, on `dev` ────────────────────────────
+limit=$(date -u -d "@$(( now + EXPIRY_DAYS * 86400 ))" +%Y%m%d)
+for file in deny.toml .trivyignore.yaml; do
+  gh api "repos/$repo/contents/$file?ref=dev" -H 'Accept: application/vnd.github.raw' \
+    > "$work/$file" 2>/dev/null || { add "unreadable-$file" "\`$file\` on \`dev\` could not be read."; continue; }
+  grep -oE '(expires|expired_at:) *[0-9]{4}-[0-9]{2}-[0-9]{2}' "$work/$file" \
+    | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' | sort -u \
+    | while read -r date; do
+        if [ "${date//-/}" -le "$limit" ]; then
+          add "expiry-$file-$date" "A suppression in \`$file\` expires on **$date** — recheck it (the \`suppression-steward\` agent does), then delete, bump or extend."
+        fi
+      done
+done
+
+# ── The issue ───────────────────────────────────────────────────────────────
+sort -u -o "$found" "$found"
+keys=$(cut -f1 "$found" | tr '\n' ' ')
+{
+  echo "Kept by \`.github/workflows/watchdog.yml\`, which runs daily: updated in place, commented on when something new appears, and closed when everything is clear."
+  echo
+  cut -f2- "$found" | sed 's/^/- [ ] /'
+  echo
+  echo "Checked $(date -u +%Y-%m-%d). Details are in the linked runs, not here — the repository is public."
+  echo
+  echo "<!-- watchdog-keys: $keys-->"
+} > "$work/body.md"
+
+if $dry; then
+  cat "$work/body.md"
+  exit 0
+fi
+
+issue=$(gh issue list --repo "$repo" --label "$LABEL" --state open --json number --jq '.[0].number // empty')
+
+if [ ! -s "$found" ]; then
+  if [ -n "$issue" ]; then
+    gh issue close "$issue" --repo "$repo" --comment "All clear on $(date -u +%Y-%m-%d)."
+  fi
+  echo "All clear."
+  exit 0
+fi
+
+if [ -z "$issue" ]; then
+  gh label create "$LABEL" --repo "$repo" --force --color B60205 \
+    --description "Opened and closed by watchdog.yml" > /dev/null
+  gh issue create --repo "$repo" --title "$TITLE" --label "$LABEL" \
+    --assignee "${GITHUB_REPOSITORY_OWNER:?}" --body-file "$work/body.md"
+  exit 0
+fi
+
+# An edit notifies nobody, so a problem that was not there yesterday gets a
+# comment as well.
+old=$(gh issue view "$issue" --repo "$repo" --json body --jq .body \
+        | grep -oE 'watchdog-keys: [^>]*' | cut -d' ' -f2- | tr ' ' '\n' | sed '/^-*$/d' || true)
+new=$(comm -13 <(printf '%s\n' "$old" | sort -u) <(cut -f1 "$found") | sed '/^$/d')
+gh issue edit "$issue" --repo "$repo" --body-file "$work/body.md" > /dev/null
+if [ -n "$new" ]; then
+  {
+    echo "New since the last check:"
+    echo
+    awk -F'\t' 'NR == FNR { k[$0]; next } ($1 in k) { print "- " $2 }' <(printf '%s\n' "$new") "$found"
+  } > "$work/comment.md"
+  gh issue comment "$issue" --repo "$repo" --body-file "$work/comment.md"
+fi
+echo "Issue #$issue updated."
