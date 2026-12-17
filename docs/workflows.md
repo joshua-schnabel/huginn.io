@@ -313,7 +313,7 @@ the step that token.
 - **GitHub Actions** updates are never auto-merged, whatever their size. An
   action runs inside the jobs that hold credentials (`push` and `publish` with
   `DOCKERHUB_TOKEN`; `tag`, `prepare-dev` and `release-dispatch` with the release
-  app's key; `lockfile-maintenance`'s `propose` with the maintenance app's); a
+  app's key; `lockfile-maintenance`'s `propose` and `enable` with the maintenance app's); a
   crate or a base image never does. SHA pinning is no defence against a malicious *new*
   release, since Dependabot proposes its SHA, and the cooldown only delays it —
   and what such code does in a job is on record: in March 2025 a compromised

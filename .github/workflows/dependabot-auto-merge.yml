@@ -175,7 +175,7 @@ jobs:
           mapfile -t new < <(grep -E '^\+FROM ' <<< "$diff" | awk '{print $2}')
           # Any changed line besides FROM makes it a review: commits someone
           # added to the branch are not Dependabot's bump.
-          others=$(grep -E '^[-+]' <<< "$diff" | grep -vE '^(\+\+\+|---) ' | grep -cvE '^[-+]FROM ' || true)
+          others=$(grep -E '^[-+]' <<< "$diff" | grep -vE '^(\+\+\+ b/|--- a/)' | grep -cvE '^[-+]FROM ' || true)
           if [ "$files" = Dockerfile ] && [ "$others" = 0 ] && [ "${#old[@]}" -gt 0 ] && [ "${#old[@]}" -eq "${#new[@]}" ]; then
             worst=0
             for i in "${!old[@]}"; do
