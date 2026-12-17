@@ -33,7 +33,16 @@ Read these first. They are the rules, and the reasons behind them:
 list), `docs/workflows.md`, and AGENTS.md sections 6 and 9.
 
 Check each job against these rules. Every one comes from a real finding in
-this repository:
+this repository.
+
+**A job does not always run its own ref's scripts.** `release.yml`
+`prepare-dev` and `release-dispatch.yml` check out `dev` and run its
+`scripts/*.sh` with the release app's token. A PR into `dev` that changes
+one of those scripts therefore reaches that key at the next release, even
+though the workflows themselves only admit `main` and tags. For every script
+in scope, find each job that runs it and the ref it checks out first
+(`ref:` on `actions/checkout`), and judge the script by the credentials of
+those jobs.
 
 1. **Least privilege.** Each job grants only what it uses. A top-level
    `permissions:` grants no more than every job in the workflow needs; a
@@ -46,9 +55,20 @@ this repository:
    `id-token: write` and `attestations: write` appear only on the attest job.
 2. **Secrets live in environments.** A job that reads a secret declares
    `environment:`, and that environment's deployment rules cover the refs
-   the workflow runs on (see `docs/ci-cd.md`). No repository-level secrets:
-   `gh secret list` must be empty. List each environment's secrets with
-   `gh secret list --env <name>`; both commands show names only.
+   the workflow runs on (see `docs/ci-cd.md`). All of these show names
+   only:
+   - Repository level: `gh secret list` must be empty, and so must
+     `gh secret list --app dependabot` — Dependabot secrets are handed to
+     every Dependabot-triggered run, whatever its branch.
+   - Per environment: `gh secret list --env <name>` and
+     `gh variable list --env <name>`. Compare both with `docs/ci-cd.md`; a
+     variable no workflow reads is a note.
+   - Which refs each environment admits:
+     `gh api repos/joshua-schnabel/huginn.io/environments --jq '.environments[]|[.name,.deployment_branch_policy]'`,
+     then for each with custom rules
+     `gh api repos/joshua-schnabel/huginn.io/environments/<name>/deployment-branch-policies --jq '.branch_policies[]|[.name,.type]'`.
+     A `null` policy, and a 404 from the second call, mean the environment
+     admits every branch: a fix if it holds a secret, a note if it is empty.
 3. **Third-party code never shares a job with a credential.** If a job holds
    a write token, an app key, a registry token or a secret, every `uses:` in
    it is GitHub-owned (`actions/*`, `github/*`), and it runs no toolchain
@@ -67,11 +87,26 @@ this repository:
      container) next to `security-events: write`, for the SARIF upload only.
    - `dependabot-auto-merge.yml` `dependabot`: `dependabot/fetch-metadata`,
      which GitHub maintains, next to `contents` and `pull-requests: write`.
+   - `ci.yml` `tag`: its checkout keeps the release app's token in
+     `.git/config` for the `git push` of the tag, the one place rule 4's
+     `persist-credentials: false` does not hold (`docs/ci-cd.md`, "What can
+     reach a credential"). It stays acceptable while the token is minted
+     with `permission-contents: write` alone and nothing but
+     `actions/checkout` and the tag step run after it.
 4. **Credentials are scoped and short-lived.** App tokens come from
    `actions/create-github-app-token` with explicit `permission-*` inputs.
    `actions/checkout` uses `persist-credentials: false`. git never holds a
-   token: pushes go through `scripts/push-signed.sh`. No `GITHUB_TOKEN`
-   fallback where the recursion guard matters (AGENTS.md section 6).
+   token: pushes go through `scripts/push-signed.sh`, except in `ci.yml`
+   `tag` (rule 3's exceptions).
+   **The recursion guard.** GitHub starts no workflow from an event
+   `GITHUB_TOKEN` caused, except `workflow_dispatch` and
+   `repository_dispatch` (AGENTS.md section 6). Look at every write made
+   with `GITHUB_TOKEN` whose follow-up event should start a workflow: a
+   push, a tag, a PR opened or retargeted, a merge, and an auto-merge it
+   enables, which GitHub carries out later in that token's name. Each one
+   is a finding unless something else starts the missing run, the way
+   `dev-catchup.yml` dispatches CI after a Dependabot auto-merge. This
+   covers `GITHUB_TOKEN` as the main path, not only as a fallback.
 5. **No injection.** No `${{ … }}` expression inside `run:` that carries data
    an outsider can influence: PR title, body or branch, commit message,
    issue text, artefact contents or step outputs derived from them. Pass
