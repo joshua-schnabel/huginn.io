@@ -247,7 +247,8 @@ What this does and does not protect against:
   attacker writes to `main` anyway. That branch is not only `main`:
   `prepare-dev` and `release-dispatch` check out `dev` and run its
   `scripts/*.sh` with the app token, so a change merged to `dev` reaches the key
-  at the next release. `dev` sits behind the same rulesets, so the bar is the
+  at the next release — and since 2026-12 that release can come by itself
+  within a week (`release-dispatch.yml`'s schedule). `dev` sits behind the same rulesets, so the bar is the
   same. Decided in 2026-12 as not worth a second app to
   install, configure and rotate. Revisit it if either environment ever admits a
   ref that is not merged code.
@@ -677,10 +678,15 @@ otherwise run there unread. Security updates are not grouped and not delayed by
 the cooldown.
 
 **Automatic patch releases.** Every Friday `release-dispatch.yml` releases a
-patch on its own when, since the last release, only `Cargo.lock` or the
-`Dockerfile` moved on `dev` and CI and Security are green for `dev`'s head. It
-writes the changelog entry itself. A change to source, a `Cargo.toml` or
-`config/` waits for the maintainer; so does every minor or major. The price,
+patch on its own when, since the last release, `Cargo.lock` or the
+`Dockerfile`'s `FROM` lines moved on `dev`, nothing else that ships did, no
+release is in flight, and CI and Security are green for `dev`'s head. It
+writes the changelog entry itself. Source, any `Cargo.toml`, `config/`,
+`.cargo/`, the suppression files or any other Dockerfile line wait for the
+maintainer; so does every minor or major. Documentation, `.github/`,
+`.claude/` and `scripts/` ride along — so an auto-merged action bump reaches
+`main`'s credentialed workflows within a week without a human step, which the
+maintainer accepted with the decision on GitHub's own actions. The price,
 accepted on 2026-12-17: dependency code reaches the published image with nobody
 having read it. The cooldowns and the gates — strict on the release into
 `main` — lower that risk; they do not recognise a well-disguised malicious

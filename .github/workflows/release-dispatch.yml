@@ -74,14 +74,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # ── Commit signing ────────────────────────────────────────────────────
-      # `dev` and `main` both carry a `required_signatures` rule; an unsigned
-      # commit opens a PR whose checks go green and whose merge button stays
-      # blocked with nothing failing (v0.2.1). The commit is made locally,
-      # unsigned, under a placeholder identity, and scripts/push-signed.sh
-      # recreates it through the Git database API, where GitHub signs it as the
-      # release app. Until 2026-12 it was signed with a GPG key registered on
-      # the maintainer's account; no credential here acts as the maintainer now.
       - name: Is an automatic patch release due?
         id: auto
         if: github.event_name == 'schedule'
@@ -90,6 +82,14 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: bash scripts/auto-release-check.sh
 
+      # ── Commit signing ────────────────────────────────────────────────────
+      # `dev` and `main` both carry a `required_signatures` rule; an unsigned
+      # commit opens a PR whose checks go green and whose merge button stays
+      # blocked with nothing failing (v0.2.1). The commit is made locally,
+      # unsigned, under a placeholder identity, and scripts/push-signed.sh
+      # recreates it through the Git database API, where GitHub signs it as the
+      # release app. Until 2026-12 it was signed with a GPG key registered on
+      # the maintainer's account; no credential here acts as the maintainer now.
       - name: Set a local commit identity
         if: github.event_name == 'workflow_dispatch' || steps.auto.outputs.due == 'true'
         run: |

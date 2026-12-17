@@ -9,11 +9,17 @@
 #
 #   1. Since the newest `v*` tag, `Cargo.lock` or the `Dockerfile` changed —
 #      something users would actually receive.
-#   2. Nothing that is the maintainer's call changed: no source under `huginn/`
-#      or `crates/`, no `Cargo.toml` (dependency requirements, the MSRV floor,
-#      features), nothing under `config/`. A feature or an MSRV raise is never
-#      a patch, and is never released without the maintainer.
-#   3. The newest push or dispatch run of `ci.yml` and of `security.yml` on
+#   2. Nothing else that ships changed. An allowlist, not a denylist: besides
+#      `Cargo.lock`, only files that never reach the image or its behaviour —
+#      the changelog, docs, Markdown, `.github/`, `.claude/`, `scripts/` — and
+#      in the Dockerfile only `FROM` lines. Source, any `Cargo.toml` (the MSRV
+#      floor included), `config/`, `.cargo/`, `deny.toml`, `.trivyignore.yaml`
+#      or a Dockerfile instruction wait for a release the maintainer starts.
+#      Renames count as a deletion plus an addition, so a file moved out of a
+#      held path still holds the release.
+#   3. No release is already in flight: no open PR from `release/*` into
+#      `main`, and `main` is the newest tag's commit.
+#   4. The newest push or dispatch run of `ci.yml` and of `security.yml` on
 #      `dev` succeeded, for `dev`'s current head commit.
 #
 # If they hold, a "Dependencies updated" entry listing what moved is added
@@ -26,6 +32,8 @@
 #   Needs git, gh (GH_TOKEN, GH_REPO, with actions: read) and jq.
 
 set -euo pipefail
+# `sort` and `join` must agree on the order, whatever the runner's locale.
+export LC_ALL=C
 
 out=${GITHUB_OUTPUT:-/dev/stdout}
 skip() { echo "No automatic release: $*"; echo "due=false" >> "$out"; exit 0; }
@@ -34,13 +42,29 @@ last=$(git tag -l 'v*' --sort=-v:refname | head -1)
 [ -n "$last" ] || skip "no release tag to compare with"
 echo "Comparing dev with $last."
 
-changed=$(git diff --name-only "$last" HEAD)
+changed=$(git diff --no-renames --name-only "$last" HEAD)
 grep -qxE 'Cargo\.lock|Dockerfile' <<< "$changed" \
   || skip "neither Cargo.lock nor the Dockerfile changed since $last"
-held=$(grep -E '^(huginn|crates|config)/|(^|/)Cargo\.toml$' <<< "$changed" || true)
+held=$(grep -vxE 'Cargo\.lock|Dockerfile|CHANGELOG\.md|[^/]*\.md|docs/.*|\.github/.*|\.claude/.*|scripts/.*' \
+         <<< "$changed" || true)
 if [ -n "$held" ]; then
   skip "these wait for the maintainer: $(tr '\n' ' ' <<< "$held")"
 fi
+# In the Dockerfile, only base images may move. Headers are `--- a/` and
+# `+++ b/`; every other changed line has to be a FROM line.
+dockerfile_other=$(git diff --no-renames "$last" HEAD -- Dockerfile \
+                     | grep -E '^[-+]' | grep -vE '^(\+\+\+ b/|--- a/)' | grep -cvE '^[-+]FROM ' || true)
+[ "$dockerfile_other" = 0 ] \
+  || skip "the Dockerfile changed beyond its FROM lines since $last"
+
+# A release already under way is not started twice: the same version would
+# be computed again, and its branch and PR already exist.
+open_release=$(gh pr list --base main --state open --json headRefName \
+                 --jq '[.[] | select(.headRefName | startswith("release/"))] | length')
+[ "$open_release" = 0 ] || skip "a release PR into main is still open"
+git fetch -q --no-tags origin main
+[ "$(git rev-parse FETCH_HEAD)" = "$(git rev-list -n1 "$last")" ] \
+  || skip "main has moved past $last without a tag; a release is under way or its tag failed"
 
 head_sha=$(git rev-parse HEAD)
 for workflow in ci.yml security.yml; do
@@ -57,21 +81,26 @@ done
 # Cargo.lock as "name version" pairs; a crate whose versions differ is listed
 # old → new, one that appeared or left as new or removed. The workspace's own
 # crates are left out: their version is the release's, stamped later.
+# Only inside [[package]] — the lockfile's own `version = N` header is not a
+# crate. Tab-separated throughout, so an empty side stays an empty field.
 pairs() {
   git show "$1:Cargo.lock" 2>/dev/null \
-    | awk '/^name = /{n=$3} /^version = /{gsub(/"/,"",n); v=$3; gsub(/"/,"",v); print n, v}' \
-    | grep -vE '^huginn(-[a-z]+)? ' | sort -u
+    | awk '/^\[\[package\]\]/{n=""} /^name = /{n=$3; gsub(/"/,"",n)}
+           /^version = / && n != "" {v=$3; gsub(/"/,"",v); print n "\t" v; n=""}' \
+    | grep -vE "^huginn(-[a-z]+)?"$'\t' | sort -u \
+    | awk -F'\t' '{a[$1]=a[$1] (a[$1]?",":"") $2} END{for(k in a) print k "\t" a[k]}' | sort
 }
-crates=$(join -a1 -a2 -e '' -o 0,1.2,2.2 \
-           <(pairs "$last" | awk '{a[$1]=a[$1] (a[$1]?",":"") $2} END{for(k in a) print k, a[k]}' | sort) \
-           <(pairs HEAD   | awk '{a[$1]=a[$1] (a[$1]?",":"") $2} END{for(k in a) print k, a[k]}' | sort) \
-         | awk '$2 != $3 {
-                  if ($2 == "") printf "%s %s (new), ", $1, $3
-                  else if ($3 == "") printf "%s (removed), ", $1
+crates=$(join -t $'\t' -a1 -a2 -e '-' -o 0,1.2,2.2 <(pairs "$last") <(pairs HEAD) \
+         | awk -F'\t' '$2 != $3 {
+                  if ($2 == "-") printf "%s %s (new), ", $1, $3
+                  else if ($3 == "-") printf "%s (removed), ", $1
                   else printf "%s %s → %s, ", $1, $2, $3 }' \
          | sed 's/, $//')
-images=$(git diff "$last" HEAD -- Dockerfile \
-           | grep -E '^\+FROM ' | awk '{r=$2; sub(/@sha256:.*/, "", r); print r}' \
+# The image is the first FROM argument that is not a flag (`--platform=…`).
+images=$(git diff --no-renames "$last" HEAD -- Dockerfile \
+           | grep -E '^\+FROM ' \
+           | awk '{for (i = 2; i <= NF; i++) if ($i !~ /^--/) {r=$i; break}
+                   sub(/@sha256:.*/, "", r); print r}' \
            | paste -sd ',' | sed 's/,/, /g' || true)
 
 entry="- **Dependencies updated.** An automatic patch release: since $last only dependencies or base images moved on \`dev\`, and every gate passed."

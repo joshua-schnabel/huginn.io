@@ -1,6 +1,6 @@
 ---
 name: dependabot-reviewer
-description: Reviews one Dependabot PR on huginn (GitHub Actions, cargo or Docker) for supply-chain risk and MSRV breakage, and returns a verdict with evidence. Read-only. Give it the PR number. Most useful for github-actions PRs, which are never auto-merged.
+description: Reviews one Dependabot PR on huginn (GitHub Actions, cargo or Docker) for supply-chain risk and MSRV breakage, and returns a verdict with evidence. Read-only. Give it the PR number. Most useful for third-party github-actions PRs, which are never auto-merged.
 model: sonnet
 tools: Bash, Read, Grep
 ---

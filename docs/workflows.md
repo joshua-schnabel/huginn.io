@@ -478,7 +478,7 @@ via `workflow_dispatch` with an existing tag.
 - A failed merge says whether it was a conflict, and in which files. Before,
   every failure read as one — after v1.1.0 a signing failure did.
 
-## `release-dispatch.yml` — one-click release, owner-only
+## `release-dispatch.yml` — one-click release, and the weekly automatic patch
 
 **Runs on** a weekly schedule (Fridays) for an automatic patch release, and on
 manual `workflow_dispatch` with a `bump` input
@@ -507,8 +507,10 @@ it checks `dev` out — but its job takes the `release` environment, which admit
   copy of the file, which only a reviewed merge changes — and
   `scripts/auto-release-check.sh` decides first, before any token is minted.
   It releases a patch only when, since the newest tag, `Cargo.lock` or the
-  `Dockerfile` changed, nothing under `huginn/`, `crates/` or `config/` and no
-  `Cargo.toml` did, and the newest push or dispatch run of `ci.yml` and
+  Dockerfile's `FROM` lines changed and every other changed file is on an
+  allowlist that ships nothing (changelog, docs, Markdown, `.github/`,
+  `.claude/`, `scripts/`; renames count as delete plus add); no release PR
+  into `main` is open and `main` is the newest tag's commit; and the newest push or dispatch run of `ci.yml` and
   `security.yml` on `dev` succeeded for `dev`'s head. It then adds a
   `Dependencies updated` entry under `### Changed` listing the crates (old →
   new) and base images that moved. Otherwise it logs why and stops, green.
