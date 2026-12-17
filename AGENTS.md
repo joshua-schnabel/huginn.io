@@ -276,9 +276,10 @@ back.
 
 ### Subagents
 
-Project agents live in `.claude/agents/`. All are read-only and run on a
-smaller model than the main conversation, so the long output of their checks
-stays out of it. They report; they never fix, rerun or merge. Use them
+Project agents live in `.claude/agents/`. All are read-only and run in their
+own context, so the long output of their checks stays out of the main
+conversation; each file's `model:` matches how much judgement the check
+needs. They report; they never fix, rerun or merge. Use them
 without asking in these cases:
 
 - `release-verifier`: once `release.yml` for a version has finished.
@@ -291,6 +292,11 @@ without asking in these cases:
 - `dependabot-reviewer`: for every Dependabot PR that is not auto-merged —
   above all `github-actions` bumps, which never are. Its verdict informs
   the maintainer's review and does not replace it.
+- `workflow-auditor`: before reporting as ready any PR that touches
+  `.github/workflows/`, or a script a workflow runs. Its rules are the
+  findings of the pipeline review, so a fixed class of bug stays fixed.
+- `suppression-steward`: a few weeks before the earliest expiry in
+  `.trivyignore.yaml` or `deny.toml`, and after every base-image bump.
 
 ---
 
