@@ -16,7 +16,7 @@ The pipeline's rationale is [`ci-cd.md`](ci-cd.md); cutting a release is
 | `watchdog.yml` | daily · manual | One issue for everything that needs the maintainer; closed when all is clear |
 | `auto-pr.yml` | push to any non-protected branch | Delete mis-named branches |
 | `dependabot-auto-merge.yml` | Dependabot PRs | Retarget security updates onto `dev`; auto-merge patch and minor bumps |
-| `lockfile-maintenance.yml` | weekly · manual | Full `cargo update` against `dev`, held to the MSRV floor, as one signed PR |
+| `lockfile-maintenance.yml` | weekly · daily · manual | Full `cargo update` against `dev`, held to the MSRV floor, as one signed PR; auto-merged after a three-day cooldown |
 | `release.yml` | `v*.*.*` tag push · manual | GitHub Release, SBOM, test report, housekeeping PR |
 | `release-dispatch.yml` | manual, owner-only | One-click release: pick patch/minor/major |
 | `dev-catchup.yml` | hourly · manual | Start CI and Security on `dev` for a commit no push started them for |
@@ -43,15 +43,28 @@ Each job has one responsibility, and the pipeline runs in three stages —
 Job display names carry the stage as a prefix; the gates themselves do not, and
 must not (they are the required checks). `needs` orders everything.
 
-1. **`check`** — `cargo fmt --check` and `cargo clippy -D warnings`.
+1. **`check`** — `cargo fmt --check` and `cargo clippy -D warnings -W deprecated`:
+   every warning fails it except a deprecation, which a dependency update can
+   bring without the code changing.
 2. **`test`** — `cargo test --all --locked` on stable **and** beta. Beta is a
    non-blocking canary (`continue-on-error`): it warns of an upcoming toolchain
    break without gating a merge.
 3. **`supply-chain`** — `cargo deny check`: advisories, licences, banned crates,
-   registry sources. Before it, `Check suppression expiries` fails the job once
-   a `deny.toml` ignore entry's `expires <YYYY-MM-DD>` has passed: cargo-deny
-   accepts only `id` and `reason` on an entry, so the date lives in the reason
-   and is enforced here, or it would be decoration.
+   registry sources. Before it, `Check suppression expiries` flags a `deny.toml`
+   ignore entry whose `expires <YYYY-MM-DD>` has passed: cargo-deny accepts only
+   `id` and `reason` on an entry, so the date lives in the reason and is
+   enforced here, or it would be decoration.
+   **Two gate modes**, shared with `scan`. Into `dev` — a pull request, a push,
+   a dispatch — the job *compares*: `scripts/deny-new-advisories.sh` runs the
+   advisory check on this tree and on its base (`HEAD^1`, the base branch's tip
+   in a pull request's merge commit) and fails only on an advisory the base
+   does not have; an expired suppression is a warning. Everywhere else, the
+   release into `main` above all, it is **strict**: any advisory and any expiry
+   fails. Bans, licences and sources block in both modes. The reason is the
+   deadlock it ends: an advisory against a crate `dev` already carried failed
+   every pull request, the update that would fix it included — `h2` in the
+   autumn of 2026, `chrono` and `url` in November held every update off `dev`
+   for weeks. What is already on `dev` is reported by `advisories.yml`.
 4. **`msrv`** — `cargo check --workspace --all-targets --locked` on exactly the
    toolchain `rust-version` in `Cargo.toml` names, read from the file rather than
    repeated in the workflow. Nothing else builds on the floor: `test` runs
@@ -88,6 +101,13 @@ must not (they are the required checks). `needs` orders everything.
 8. **`scan`** (matrix) — Trivy against that artefact: a full SARIF pass to the
    Security tab, a blocking pass on fixable CRITICAL/HIGH reading
    `.trivyignore.yaml`, and a CycloneDX SBOM kept for 90 days. Never rebuilds.
+   The blocking pass follows `supply-chain`'s gate mode: into `dev`, the same
+   scan of the published `:dev` (read from ghcr.io, per platform) is the base,
+   and `scripts/trivy-new-findings.sh` fails only on what the new image adds —
+   so a CVE in a distroless base upstream has not rebuilt no longer stops every
+   crate bump. If the base scan fails, everything counts as new. Trivy drops an
+   expired suppression on both sides, so an expiry warns on `dev` and blocks
+   the release into `main`.
 9. **`integration`** (matrix, native runner) — `docker load` plus
    `docker compose --no-build`, then `scripts/integration-test.sh` against the
    loaded image.
@@ -345,10 +365,17 @@ the step that token.
 
 - **Patch and minor** get `gh pr merge --auto --squash`; the merge completes once
   the required checks are green — for **cargo and docker** only.
+- **Docker bumps are classified from the Dockerfile's diff**, not by
+  `fetch-metadata`, which reports `null` or `semver-major` when `FROM` carries a
+  tag and a digest — #132 sat green for 26 days that way. Same image and only
+  the digest changed is a patch (a rebuilt base); same image, same first number
+  and same suffix (`-slim`) is a minor; anything else — another image name such
+  as a new Debian release, another suffix, a file besides the Dockerfile, a line
+  that does not parse — is left for review.
 - **GitHub Actions** updates are never auto-merged, whatever their size. An
   action runs inside the jobs that hold credentials (`push` and `publish` with
   `DOCKERHUB_TOKEN`; `tag`, `prepare-dev` and `release-dispatch` with the release
-  app's key; `lockfile-maintenance`'s `propose` with the maintenance app's); a
+  app's key; `lockfile-maintenance`'s `propose` and `enable` with the maintenance app's); a
   crate or a base image never does. SHA pinning is no defence against a malicious *new*
   release, since Dependabot proposes its SHA, and the cooldown only delays it —
   and what such code does in a job is on record: in March 2025 a compromised
@@ -381,8 +408,9 @@ the step that token.
 
 ## `lockfile-maintenance.yml` — the weekly `cargo update`
 
-**Runs** Mondays on a schedule, and manually — from `main` only, because its
-environment allows nothing else. Two jobs: **`update`** checks out `dev`,
+**Runs** Mondays on a schedule (`update`), daily on a second one (`cooldown`),
+and manually with a choice of the two — from `main` only, because its
+environment allows nothing else. Two jobs make the proposal: **`update`** checks out `dev`,
 installs the toolchain and runs `cargo update`, with no environment and a
 read-only token, and hands `Cargo.lock` and the update log on as an artefact;
 **`propose`**, only when the lockfile changed, takes the `maintenance`
@@ -413,14 +441,30 @@ inconsistent lockfile came from Dependabot's updater, not from Cargo.
    a `git push` would be unsigned. The job reads `verification.verified` back
    and **fails** if it is not `true`, because an unsigned commit opens a PR
    whose checks all pass and whose merge stays blocked with nothing failing.
-4. **Open or refresh the PR**, with the update list as its body. Not draft and
-   **not auto-merged**.
+4. **Open or refresh the PR**, with the update list as its body. Not draft. If
+   auto-merge was enabled on the previous commit, it is **disabled before the
+   branch moves**, so the new commit waits its own three days.
+
+Three more make the merge, daily:
+
+5. **`due`** — read-only: is there an open proposal without auto-merge whose
+   commit is at least three days old?
+6. **`recheck`** — no environment, read-only token: `scripts/deny-new-advisories.sh`
+   against the current `dev`, with yanked crates as errors. The gates ran when
+   the commit was made; what three days can change is an advisory against a new
+   release, or a release yanked — which is what the wait is for.
+7. **`enable`** — `maintenance` environment: auto-merge with the app's token,
+   `--match-head-commit` the commit `due` found. The merge GitHub performs later
+   is then the app's and starts CI on `dev`.
 
 **Gotchas**
 
-- **Not auto-merged, on purpose.** Dependabot's `cooldown` holds a fresh release
-  back for days; `cargo update` has no such wait. Every gate runs, and none of
-  them recognises a malicious crate that compiles. Skim the list.
+- **Auto-merged after a cooldown.** Dependabot's `cooldown` holds a fresh release
+  back for days; `cargo update` has none, so the wait comes after the proposal
+  instead of before it. Until 2026-12 the PR waited for a human, and sat for
+  weeks — and with it the transitive fixes it exists for. None of the gates
+  recognises a malicious crate that compiles; the wait is the defence, as it
+  is for Dependabot's updates.
 - The token comes from the `maintenance` **environment**, which only `main` may
   use. Scheduled runs always start from the default branch, so that costs
   nothing — but it means the workflow does nothing until it has been released,

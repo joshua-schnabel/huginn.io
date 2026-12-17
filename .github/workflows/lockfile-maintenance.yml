@@ -18,8 +18,9 @@ name: Lockfile maintenance
 # newest outright. Without it this job would lift a dependency above the floor
 # every week, and `Source · MSRV` would fail every week on the same crate.
 # Cargo.toml warns that fallback could choose a release without a security fix;
-# here that would not be silent — the PR's `cargo deny check` fails on it, and
-# that is the moment to raise the floor deliberately.
+# here that would not be silent — the PR's `cargo deny check` fails on an
+# advisory the update brings, and `advisories.yml` keeps reporting one it
+# leaves in place. Either is the moment to raise the floor deliberately.
 #
 # ── The token ─────────────────────────────────────────────────────────────
 # Events created with GITHUB_TOKEN start no workflow run, so a PR opened with it
@@ -38,19 +39,39 @@ name: Lockfile maintenance
 # one job, with the token "minted after cargo update": later in time, but on a
 # machine the toolchain action had already run on.
 #
-# ── Not auto-merged ───────────────────────────────────────────────────────
+# ── Auto-merged after a cooldown ──────────────────────────────────────────
 # Dependabot's `cooldown` holds a fresh release back for days, so a malicious
-# publication has time to be yanked; `cargo update` has no such wait. Every
-# gate still runs, but none of them recognises a malicious crate that compiles
-# and passes its tests. The PR waits for a human, which is a click a week.
+# publication has time to be yanked or to get an advisory; `cargo update` has
+# no such wait, and none of the gates recognises a malicious crate that
+# compiles and passes its tests. Until 2026-12 the PR therefore waited for a
+# human — and in practice sat for weeks, so the transitive fixes it exists for
+# did not reach `dev` either.
+#
+# The wait is added afterwards instead. A daily run (`cooldown` below) looks at
+# the open PR, and once its commit is three days old — the cooldown
+# dependabot.yml gives every other update — it checks the lockfile again for
+# advisories and yanked crates that appeared in the meantime, and only then
+# enables auto-merge. GitHub still waits for every required check.
+#
+# The weekly rebuild must not get around that wait: `propose` disables
+# auto-merge before it moves the branch, so a new commit always starts its own
+# three days. A PR that stays red is rebuilt every Monday and never merges;
+# the watchdog reports a PR that stays open.
 #
 # The branch is `maintenance/lockfile`, outside auto-pr.yml's naming rule and
 # listed in its `branches-ignore` — otherwise that workflow would delete it on
 # sight.
 on:
   schedule:
-    - cron: "41 4 * * 1"   # Mondays, before the week's work rather than during it
+    - cron: "41 4 * * 1"   # update: Mondays, before the week's work rather than during it
+    - cron: "17 6 * * *"   # cooldown: daily
   workflow_dispatch:
+    inputs:
+      task:
+        description: "update rebuilds the proposal; cooldown enables auto-merge on one that is due"
+        type: choice
+        options: [update, cooldown]
+        default: update
 
 permissions: {}
 
@@ -62,6 +83,7 @@ jobs:
   update:
     name: cargo update
     runs-on: ubuntu-latest
+    if: github.event.schedule == '41 4 * * 1' || inputs.task == 'update'
     timeout-minutes: 15
     # No environment: nothing here can read the maintenance app's key.
     permissions:
@@ -193,6 +215,20 @@ jobs:
             exit 1
           fi
 
+          # A new commit starts a new cooldown, so an auto-merge enabled for the
+          # old one must not carry over to it — GitHub keeps auto-merge enabled
+          # across a push from an account with write access. Disabled first,
+          # and if that fails the branch is not moved.
+          # `gh pr list` answers "no PR" with [] and fails on an API error, so
+          # a failed query stops the job instead of reading as "not enabled".
+          armed=$(gh pr list --head "$BRANCH" --base dev --state open \
+                    --json autoMergeRequest,isCrossRepository \
+                    --jq '[.[] | select(.isCrossRepository | not) | select(.autoMergeRequest != null)] | length')
+          if [ "$armed" != 0 ]; then
+            gh pr merge --disable-auto "$BRANCH"
+            echo "Disabled auto-merge; the new commit waits its own three days."
+          fi
+
           # The branch is this job's alone and is rebuilt from current `dev`
           # every week, so it is moved rather than appended to.
           if gh api "$api/ref/heads/${BRANCH}" --silent 2>/dev/null; then
@@ -211,7 +247,7 @@ jobs:
             printf '%s\n' "$changes"
             echo '```'
             echo
-            echo "**Not auto-merged.** \`cargo update\` has no cooldown, so a freshly published release reaches this PR the same week. Every gate runs; none of them recognises a malicious crate that compiles. Skim the list before merging."
+            echo "**Auto-merged after a three-day cooldown.** \`cargo update\` has no cooldown of its own, so a freshly published release reaches this PR the same week. Once this commit is three days old, a daily run checks the lockfile again for advisories and yanked crates that appeared since, then enables auto-merge; every required check still has to pass. Next Monday's rebuild disables it again and starts a new wait."
           } > "$RUNNER_TEMP/body.md"
 
           state=$(gh pr view "$BRANCH" --json state --jq .state 2>/dev/null || echo NONE)
@@ -223,3 +259,129 @@ jobs:
               --title "chore(deps): refresh Cargo.lock" \
               --body-file "$RUNNER_TEMP/body.md"
           fi
+
+  # ── Cooldown: enable auto-merge on a proposal that is three days old ──────
+  due:
+    name: Is a proposal due?
+    runs-on: ubuntu-latest
+    if: github.event.schedule == '17 6 * * *' || inputs.task == 'cooldown'
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+      contents: read
+    outputs:
+      sha: ${{ steps.age.outputs.sha }}
+    steps:
+      - name: Find the open proposal and its age
+        id: age
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # The commit is read from this repository's branch, and the PR must
+          # be this repository's own with that same head. `gh pr list --head`
+          # matches a branch NAME, so a fork PR from a branch called
+          # `maintenance/lockfile` would otherwise be picked — and its tree is
+          # what `recheck` checks out.
+          branch_sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/maintenance/lockfile" \
+                         --jq .object.sha 2>/dev/null || true)
+          if [ -z "$branch_sha" ]; then
+            echo "No proposal branch."; exit 0
+          fi
+          pr=$(gh pr list --head maintenance/lockfile --base dev --state open \
+                 --json number,headRefOid,autoMergeRequest,isCrossRepository \
+               | jq -c --arg sha "$branch_sha" \
+                   '[.[] | select((.isCrossRepository | not) and .headRefOid == $sha)][0] // empty')
+          if [ -z "$pr" ]; then
+            echo "No open proposal from this repository at $branch_sha."; exit 0
+          fi
+          if [ "$(jq -r '.autoMergeRequest != null' <<< "$pr")" = "true" ]; then
+            echo "Auto-merge is already enabled."; exit 0
+          fi
+          sha=$(jq -r .headRefOid <<< "$pr")
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::head commit is not a SHA: '$sha'"; exit 1
+          fi
+          # The commit's date, not the PR's: the PR stays open across rebuilds,
+          # and each rebuild is a new commit created through the API at the
+          # time of the run.
+          created=$(gh api "repos/${GITHUB_REPOSITORY}/commits/$sha" --jq .commit.committer.date)
+          age=$(( ($(date -u +%s) - $(date -u -d "$created" +%s)) / 86400 ))
+          echo "Proposal $sha is $age day(s) old."
+          if [ "$age" -ge 3 ]; then
+            echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The gates ran when the commit was made. What three days can change is the
+  # outside world: an advisory against one of the new releases, or a release
+  # yanked — which is what the wait is for. Checked here against the current
+  # `dev`, with the same comparison ci.yml uses, and with yanked crates as
+  # errors. No environment and a read-only token: the toolchain action runs
+  # here and nowhere near the app key.
+  recheck:
+    name: Recheck advisories and yanked crates
+    runs-on: ubuntu-latest
+    needs: due
+    if: needs.due.outputs.sha != ''
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      # The script comes from this workflow's own commit; the proposal and
+      # `dev` are only data, in subdirectories, so nothing on the proposal
+      # branch runs here.
+      - name: Check out this workflow's commit, without a credential
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the proposal, without a credential
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.due.outputs.sha }}
+          path: proposal
+          persist-credentials: false
+      - name: Check out dev, without a credential
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: dev
+          path: base
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --locked
+      - name: Nothing new since the gates ran
+        working-directory: proposal
+        run: bash "$GITHUB_WORKSPACE/scripts/deny-new-advisories.sh" "$GITHUB_WORKSPACE/base/Cargo.toml" -D yanked
+
+  enable:
+    name: Enable auto-merge
+    runs-on: ubuntu-latest
+    needs: [due, recheck]
+    timeout-minutes: 5
+    environment: maintenance
+    permissions: {}
+    steps:
+      - name: Mint a one-hour app token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.MAINTENANCE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MAINTENANCE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # With the app's token rather than GITHUB_TOKEN, so that the merge GitHub
+      # performs later is the app's and starts CI on `dev` — the recursion
+      # guard would swallow one GITHUB_TOKEN enabled (AGENTS.md §6).
+      # `--match-head-commit`: if the branch moved since `due` looked, this
+      # fails rather than enabling auto-merge on a commit nobody waited for.
+      - name: Enable auto-merge on the checked commit
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ needs.due.outputs.sha }}
+        run: |
+          gh pr merge maintenance/lockfile --auto --squash --match-head-commit "$SHA"
+          echo "Auto-merge enabled for $SHA."
