@@ -23,8 +23,13 @@ Checks:
    [Unreleased] section of the ref.
 4. Nothing came back: let `mb = git merge-base <base> <ref>`. List the lines
    that `git diff <mb> <base>` removed from CHANGELOG.md and
-   docs/roadmap.md. Report any of them that the ref still contains or
-   re-adds. A squash merge brought struck roadmap items back this way once.
+   docs/roadmap.md. Compute what merging would produce, without touching
+   the work tree: `tree=$(git merge-tree --write-tree <base> <ref>)`. If that
+   exits non-zero, report the conflict and stop this check. Otherwise read
+   each file from that tree (`git show "$tree:docs/roadmap.md"`). Report any
+   removed line that the merge result contains again. A squash merge brought
+   struck roadmap items back this way once. The ref still holding such a
+   line is fine on its own; only the merge result counts.
 
 Report: PASS or FAIL per check. For each FAIL, give the offending lines and
 the section they belong in. Do not propose wording.

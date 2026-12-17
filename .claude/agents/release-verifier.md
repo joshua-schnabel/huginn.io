@@ -18,7 +18,10 @@ Run each check and record PASS, FAIL or PENDING with one line of evidence.
 2. Tag: `v$V` exists and points at that release commit.
    `git ls-remote --tags origin "v$V"`
 3. release.yml: the run for v$V concluded success, and so did every job in it
-   (Resolve, Test report, Released image, GitHub Release, Prepare dev).
+   (Resolve, Test report, Released image, GitHub Release, Prepare dev). A
+   tag-triggered run has `headBranch` = `v$V`:
+   `gh run list --workflow release.yml --limit 5 --json databaseId,headBranch,event,status,conclusion`,
+   then `gh run view <id> --json jobs --jq '.jobs[]|[.name,.conclusion]'`.
 4. Release object:
    `gh release view "v$V" --json isDraft,isImmutable,assets`
    Expect isDraft=false, isImmutable=true, and the assets
@@ -27,11 +30,14 @@ Run each check and record PASS, FAIL or PENDING with one line of evidence.
 6. Provenance: for both registries, the command exits 0:
    `gh attestation verify oci://docker.io/jschnabel/huginn:$V --repo joshua-schnabel/huginn.io`
    `gh attestation verify oci://ghcr.io/joshua-schnabel/huginn:$V --repo joshua-schnabel/huginn.io`
-7. Housekeeping PR: the branch `release/prepare-after-v$V`. Every commit on
-   it must have author login `huginn-release[bot]` and
-   `commit.verification.verified == true`. Check with
+7. Housekeeping PR: the PR from `release/prepare-after-v$V`. Its branch is
+   deleted once it merges, so find it through the PR, not the branch:
+   `gh pr list --state all --search "head:release/prepare-after-v$V" --json number,state,autoMergeRequest`,
+   then `gh pr view <n> --json commits --jq '.commits[].oid'`. Every commit
+   must have author login `huginn-release[bot]` and
+   `commit.verification.verified == true`:
    `gh api repos/joshua-schnabel/huginn.io/commits/<sha> --jq '[.author.login,.commit.verification.verified,.commit.verification.reason]'`.
-   Also report the PR's state and whether auto-merge is on.
+   Report the PR's state, and if it is still open, whether auto-merge is on.
 
 Report: a table with columns check, result and evidence. Then one line:
 "v$V verified" or "v$V: N checks failed". Add no advice beyond that. On a
