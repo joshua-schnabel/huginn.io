@@ -13,6 +13,12 @@ on:
     branches: ["main", "dev"]
   # Every PR, whatever its target branch — so every change is gated before merge.
   pull_request:
+  # For dev-catchup.yml. A Dependabot bump that GitHub auto-merges lands on
+  # `dev` as a push GITHUB_TOKEN caused, which starts nothing; the catch-up
+  # dispatches this workflow instead. A dispatch on `dev` publishes like a push
+  # to `dev`. On any other ref it only runs the gates: the publish jobs below
+  # admit a dispatch on `dev` alone, and `tag` admits no dispatch at all.
+  workflow_dispatch:
 
 # Cancel superseded PR runs. Never cancel a push run — it may be mid-publish.
 concurrency:
@@ -48,8 +54,12 @@ env:
 #                                         ▼
 #              push (per arch) → skopeo by digest → digest artifact
 #                                         ▼
-#              publish → DockerHub manifest, mirror to ghcr, staging cleanup,
-#                        then the tag, annotated with the manifest digest
+#              publish → DockerHub manifest, mirror to ghcr, staging cleanup
+#                                         ▼
+#              attest  → build provenance for the manifest digest
+#                                         ▼
+#              tag     → main only: release tag, annotated with the digest,
+#                        pushed with the release app's token
 #                                         ▼            (tag push → release.yml:
 #                                                       GitHub Release + dev PR)
 #
@@ -720,7 +730,7 @@ jobs:
     # leaves the implicit `success()` on `needs` in place, so a red `image-gate`
     # still skips this job and, through it, `publish`.
     needs: [image-gate]
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev')
     # DOCKERHUB_TOKEN lives in the `registry` environment, which only `dev` and
     # `main` may use, not at repository level. A repository secret is readable
     # by a run from ANY branch, with that branch's copy of this file — so
@@ -796,7 +806,7 @@ jobs:
     name: Release · Publish to DockerHub
     runs-on: ubuntu-latest
     needs: [push]
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev')
     # `registry` on both branches. This job used to pick `release` on main,
     # because it also pushed the git tag with RELEASE_PAT; the tag is the `tag`
     # job's now, so the only secret here is DOCKERHUB_TOKEN, and that is
@@ -810,9 +820,10 @@ jobs:
       contents: read
       packages: write
     # What the `tag` job needs to create the tag, and the decision whether to.
-    # The version is validated SemVer and the digest is read back from the
-    # registry, so neither can carry anything a shell would interpret; `tag`
-    # still takes both through `env:`.
+    # The version is validated SemVer and the digest is checked against
+    # `sha256:<64 hex>` after it is read back from the registry, so neither can
+    # carry anything a shell would interpret; `tag` still takes both through
+    # `env:`.
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       digest: ${{ steps.manifest.outputs.digest }}
@@ -959,8 +970,12 @@ jobs:
           docker buildx imagetools inspect "${REPO}:${VERSION}"
           DIGEST="$(docker buildx imagetools inspect --format '{{json .Manifest}}' \
             "${REPO}:${VERSION}" | jq -r '.digest // empty')"
-          if [ -z "$DIGEST" ]; then
-            echo "::error::could not read the manifest digest for ${REPO}:${VERSION}"
+          # Checked, not just non-empty: this value is signed into the
+          # provenance and written into the release tag's annotation, and
+          # release.yml later trusts it. Not echoed on failure — whatever the
+          # registry returned is not something to put into a log command.
+          if ! [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::could not read a valid manifest digest (sha256:<64 hex>) for ${REPO}:${VERSION}"
             exit 1
           fi
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
@@ -1057,7 +1072,7 @@ jobs:
     name: Release · Attest provenance
     runs-on: ubuntu-latest
     needs: [publish]
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev')
     timeout-minutes: 5
     permissions:
       contents: read
@@ -1138,8 +1153,8 @@ jobs:
           TAG: ${{ needs.publish.outputs.tag }}
           DIGEST: ${{ needs.publish.outputs.digest }}
         run: |
-          if [ -z "$TAG" ] || [ -z "$DIGEST" ]; then
-            echo "::error::publish handed over no tag or no digest; refusing to create an unverifiable tag"
+          if [ -z "$TAG" ] || ! [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::publish handed over no tag or no valid digest; refusing to create an unverifiable tag"
             exit 1
           fi
           git config user.name "github-actions[bot]"

@@ -184,7 +184,9 @@ GitHub App token, from the `release-tag` environment, and `release.yml` has a
 personal access token so that a tag ruleset can admit the pipeline's identity
 alone; the release and housekeeping PRs use the same app, so no credential in
 the pipeline acts as the maintainer.
-muninn.io hit this at its v0.1.0.
+muninn.io hit this at its v0.1.0. Dependabot's auto-merge hits it too: it is
+enabled with `GITHUB_TOKEN`, the only token a Dependabot run gets, so the merge
+starts nothing on `dev`, and `dev-catchup.yml` dispatches the missing runs.
 
 **One version, in one place.** Internal crates are path dependencies with **no**
 `version =` requirement, and the workspace is `publish = false`. A version

@@ -7,6 +7,9 @@ name: Security
 on:
   push:          # every branch — SAST feedback before a PR even exists
   pull_request:  # every PR, including the dev → main release PR
+  # For dev-catchup.yml: an auto-merged Dependabot bump reaches `dev` as a push
+  # that starts nothing, and the catch-up dispatches this workflow instead.
+  workflow_dispatch:
 
 concurrency:
   group: security-${{ github.ref }}

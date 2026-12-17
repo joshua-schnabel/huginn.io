@@ -17,6 +17,7 @@ The pipeline's rationale is [`ci-cd.md`](ci-cd.md); cutting a release is
 | `lockfile-maintenance.yml` | weekly · manual | Full `cargo update` against `dev`, held to the MSRV floor, as one signed PR |
 | `release.yml` | `v*.*.*` tag push · manual | GitHub Release, SBOM, test report, housekeeping PR |
 | `release-dispatch.yml` | manual, owner-only | One-click release: pick patch/minor/major |
+| `dev-catchup.yml` | hourly · manual | Start CI and Security on `dev` for a commit no push started them for |
 
 Dependency updates are configured in `.github/dependabot.yml` — one grouped PR
 per ecosystem (cargo, github-actions, docker), all targeting `dev`. That is
@@ -281,9 +282,10 @@ the step that token.
 - **Patch and minor** get `gh pr merge --auto --squash`; the merge completes once
   the required checks are green — for **cargo and docker** only.
 - **GitHub Actions** updates are never auto-merged, whatever their size. An
-  action runs inside the jobs that hold credentials (`push` and `publish` run six
-  with `DOCKERHUB_TOKEN`, `tag` two with the release app's token); a crate or a base
-  image never does. SHA pinning is no defence against a malicious *new*
+  action runs inside the jobs that hold credentials (`push` and `publish` with
+  `DOCKERHUB_TOKEN`; `tag`, `prepare-dev` and `release-dispatch` with the release
+  app's key; `lockfile-maintenance`'s `propose` with the maintenance app's); a
+  crate or a base image never does. SHA pinning is no defence against a malicious *new*
   release, since Dependabot proposes its SHA, and the cooldown only delays it —
   and what such code does in a job is on record: in March 2025 a compromised
   tj-actions/changed-files dumped every secret of the jobs that ran it into the
@@ -300,6 +302,13 @@ the step that token.
 
 - `--auto` only *queues* the merge, and does nothing at all unless "Allow
   auto-merge" is enabled on the repository.
+- **The merge starts no workflow on `dev`.** GitHub performs it on behalf of the
+  token that enabled auto-merge, here `GITHUB_TOKEN` — the only token a
+  Dependabot-triggered run gets, since such runs receive no Actions or
+  environment secrets — and the recursion guard starts nothing from an event
+  that token caused. #127 and #130 landed on `dev` that way with no CI run:
+  `:dev` kept the previous build until the next human merge.
+  [`dev-catchup.yml`](#dev-catchupyml--runs-the-merge-did-not-start) closes that.
 - The retarget cannot loop: the `base.ref == 'main'` condition makes it a no-op
   once the PR has been moved.
 - This is a workaround for a platform behaviour, not a fix. Making the
@@ -446,6 +455,28 @@ it checks `dev` out — but its job takes the `release` environment, which admit
 From the merge on, the normal path takes over. It is an entry point, not a second
 release path: it produces the same PR the manual flow does, and every gate still
 runs on it.
+
+## `dev-catchup.yml` — runs the merge did not start
+
+Hourly (and by hand), it reads `dev`'s head commit and checks whether `ci.yml`
+and `security.yml` each have a push or dispatch run on `dev` for it. Where one
+has none, it starts it with `gh workflow run --ref dev`. `workflow_dispatch` is
+the one event the recursion guard exempts, so this works with `GITHUB_TOKEN`,
+and the dispatched `ci.yml` run publishes `:dev` and `:x.y.z-dev` and attests
+them like a push would.
+
+- **Why it exists:** the auto-merge gotcha above. An auto-merged Dependabot bump
+  is the only routine way a commit reaches `dev` without a run.
+- **A run of any result counts.** A failed run is for a human, or `ci-triage`,
+  to read; restarting it every hour would only hide it.
+- **A commit younger than 15 minutes is left alone**, so a push run that GitHub
+  has not listed yet is not doubled. The next hour picks it up.
+- **What its token can do:** `actions: write` and `contents: read`. The job runs
+  `gh` and nothing from the repository, no third-party action. In `ci.yml` a
+  dispatch publishes only on `dev`; on any other ref it runs the gates alone, and
+  `tag` never runs on a dispatch.
+- **The schedule runs from `main`'s copy** of the file, like every scheduled
+  workflow, so it took effect with the first release that contained it.
 
 ## Related
 
