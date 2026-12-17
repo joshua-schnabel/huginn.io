@@ -110,8 +110,8 @@ jobs:
       # GitHub Actions updates are never auto-merged. An action is code that
       # runs inside the jobs that hold credentials — `push` and `publish` with
       # DOCKERHUB_TOKEN; `tag`, `prepare-dev` and `release-dispatch` with the
-      # release app's key; lockfile-maintenance's `propose` with the maintenance
-      # app's — while a crate or a base image only ever runs in jobs that hold
+      # release app's key; lockfile-maintenance's `propose` and `enable` with
+      # the maintenance app's — while a crate or a base image only ever runs in jobs that hold
       # none. SHA
       # pinning does not help against a malicious new release, because
       # Dependabot proposes its SHA itself, and the cooldown only buys time.
@@ -140,8 +140,8 @@ jobs:
       #   same image, same first number and
       #     same suffix (`1.99-slim` → `1.100-slim`) → minor
       #   anything else — another image, `cc-debian12` → `cc-debian13`,
-      #     `-slim` → `-bookworm`, a file besides the Dockerfile, a line that
-      #     does not parse                      → major, left for review
+      #     `-slim` → `-bookworm`, a file besides the Dockerfile, a changed
+      #     line other than FROM, a line that does not parse → major, review
       - name: Classify a Docker bump from the Dockerfile diff
         id: docker
         if: >-
@@ -173,13 +173,18 @@ jobs:
           type=major
           mapfile -t old < <(grep -E '^-FROM ' <<< "$diff" | awk '{print $2}')
           mapfile -t new < <(grep -E '^\+FROM ' <<< "$diff" | awk '{print $2}')
-          if [ "$files" = Dockerfile ] && [ "${#old[@]}" -gt 0 ] && [ "${#old[@]}" -eq "${#new[@]}" ]; then
+          # Any changed line besides FROM makes it a review: commits someone
+          # added to the branch are not Dependabot's bump.
+          others=$(grep -E '^[-+]' <<< "$diff" | grep -vE '^(\+\+\+|---) ' | grep -cvE '^[-+]FROM ' || true)
+          if [ "$files" = Dockerfile ] && [ "$others" = 0 ] && [ "${#old[@]}" -gt 0 ] && [ "${#old[@]}" -eq "${#new[@]}" ]; then
             worst=0
             for i in "${!old[@]}"; do
               read -r on ot <<< "$(ref "${old[$i]}")"
               read -r nn nt <<< "$(ref "${new[$i]}")"
               if [ "$on" != "$nn" ]; then r=2; else r=$(rank "$ot" "$nt"); fi
-              echo "${old[$i]%%@*} -> ${new[$i]%%@*}: rank $r"
+              # Not at the start of a line: a FROM token must not read as a
+              # workflow command.
+              echo "rank $r: ${old[$i]%%@*} -> ${new[$i]%%@*}"
               [ "$r" -gt "$worst" ] && worst=$r
             done
             type=$(echo "patch minor major" | cut -d' ' -f$((worst + 1)))
