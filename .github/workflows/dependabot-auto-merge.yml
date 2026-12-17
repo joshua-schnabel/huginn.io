@@ -129,12 +129,70 @@ jobs:
       # token enabled it, so the push to `dev` starts no workflow. A Dependabot
       # run has no other token: GitHub gives it no Actions or environment
       # secrets. dev-catchup.yml dispatches the runs the merge did not start.
+      #
+      # A Docker bump is classified here rather than by fetch-metadata, which
+      # gets it wrong when `FROM` carries a tag and a digest: `null` or
+      # `semver-major` for `rust` moving one minor. #132 and #100 were green
+      # and never merged for that reason, #132 for 26 days. Read from the
+      # Dockerfile's own diff instead, as data — nothing in it is executed:
+      #
+      #   same image, digest only               → patch (a rebuilt base image)
+      #   same image, same first number and
+      #     same suffix (`1.99-slim` → `1.100-slim`) → minor
+      #   anything else — another image, `cc-debian12` → `cc-debian13`,
+      #     `-slim` → `-bookworm`, a file besides the Dockerfile, a line that
+      #     does not parse                      → major, left for review
+      - name: Classify a Docker bump from the Dockerfile diff
+        id: docker
+        if: >-
+          github.event.pull_request.base.ref == 'dev' &&
+          startsWith(github.event.pull_request.head.ref, 'dependabot/docker/')
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          META_TYPE: ${{ steps.meta.outputs.update-type }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          diff=$(gh pr diff "$PR_URL")
+          files=$(gh pr diff "$PR_URL" --name-only)
+          # name and tag of a FROM line's image, the digest dropped. A tag sits
+          # after the last ':' only if that comes after the last '/' — a
+          # registry port is not a tag. No tag prints as '-'.
+          ref() {
+            local r=${1%%@*}
+            if [[ ${r##*/} == *:* ]]; then echo "${r%:*} ${r##*:}"; else echo "$r -"; fi
+          }
+          # 0 patch, 1 minor, 2 major, from the old and the new tag.
+          rank() {
+            local o=$1 n=$2 re='^([0-9]+)(\.[0-9]+)*(.*)$'
+            [ "$o" = "$n" ] && { echo 0; return; }
+            [[ $o =~ $re ]] || { echo 2; return; }
+            local o1=${BASH_REMATCH[1]} os=${BASH_REMATCH[3]}
+            [[ $n =~ $re ]] || { echo 2; return; }
+            if [ "$o1" = "${BASH_REMATCH[1]}" ] && [ "$os" = "${BASH_REMATCH[3]}" ]; then echo 1; else echo 2; fi
+          }
+          type=major
+          mapfile -t old < <(grep -E '^-FROM ' <<< "$diff" | awk '{print $2}')
+          mapfile -t new < <(grep -E '^\+FROM ' <<< "$diff" | awk '{print $2}')
+          if [ "$files" = Dockerfile ] && [ "${#old[@]}" -gt 0 ] && [ "${#old[@]}" -eq "${#new[@]}" ]; then
+            worst=0
+            for i in "${!old[@]}"; do
+              read -r on ot <<< "$(ref "${old[$i]}")"
+              read -r nn nt <<< "$(ref "${new[$i]}")"
+              if [ "$on" != "$nn" ]; then r=2; else r=$(rank "$ot" "$nt"); fi
+              echo "${old[$i]%%@*} -> ${new[$i]%%@*}: rank $r"
+              [ "$r" -gt "$worst" ] && worst=$r
+            done
+            type=$(echo "patch minor major" | cut -d' ' -f$((worst + 1)))
+          fi
+          echo "fetch-metadata said '$META_TYPE'; the Dockerfile says semver-$type"
+          echo "update-type=version-update:semver-$type" >> "$GITHUB_OUTPUT"
+
       - name: Enable auto-merge (patch/minor, not GitHub Actions)
         if: >-
           github.event.pull_request.base.ref == 'dev' &&
           !startsWith(github.event.pull_request.head.ref, 'dependabot/github_actions/') &&
-          (steps.meta.outputs.update-type == 'version-update:semver-patch' ||
-           steps.meta.outputs.update-type == 'version-update:semver-minor')
+          contains(fromJSON('["version-update:semver-patch","version-update:semver-minor"]'),
+                   steps.docker.outputs.update-type || steps.meta.outputs.update-type)
         run: gh pr merge --auto --squash "$PR_URL"
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}

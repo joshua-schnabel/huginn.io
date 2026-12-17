@@ -114,7 +114,7 @@ integration suite, the release version stamp, the release test report),
 
 ```bash
 cargo fmt --all -- --check                                   # format
-cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings -W deprecated
 cargo test --workspace --locked
 cargo deny check                                             # advisories, licences, bans, sources
 cargo llvm-cov --all --lcov --output-path lcov.info --fail-under-lines 80

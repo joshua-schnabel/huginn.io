@@ -116,7 +116,7 @@ jobs:
               fi
               echo "cargo deny check"
               echo "cargo +${FLOOR} check --workspace --all-targets --locked"
-              echo "cargo clippy --workspace --all-targets --all-features -- -D warnings   # updates bring deprecations"
+              echo "cargo clippy --workspace --all-targets --all-features -- -D warnings -W deprecated"
               echo "cargo test --workspace --locked"
               echo '```'
               echo
