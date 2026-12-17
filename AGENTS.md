@@ -274,6 +274,17 @@ back.
   passes" beats "should work".
 - Releasing is a runbook, not a habit — [`docs/releasing.md`](docs/releasing.md).
 
+### Subagents
+
+Project agents live in `.claude/agents/`. Both are read-only and run on a
+small model, so the long output of their checks stays out of the main
+conversation. Use them without asking in these cases:
+
+- `release-verifier`: once `release.yml` for a version has finished.
+- `changelog-guard`: after merging `main` into a branch, and before reporting
+  a PR that touches `CHANGELOG.md` or `docs/roadmap.md` as ready. Git has
+  filed new entries under a just-released section more than once, silently.
+
 ---
 
 ## 9. Security posture — high priority

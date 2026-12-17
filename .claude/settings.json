@@ -35,7 +35,11 @@
       "Bash(gh pr checks:*)",
       "Bash(gh release view:*)",
       "Bash(shellcheck:*)",
-      "Bash(actionlint:*)"
+      "Bash(actionlint:*)",
+      "Bash(gh run watch *)",
+      "Bash(gh secret list *)",
+      "mcp__claude_ai_Claude_Docs__read",
+      "mcp__claude_ai_Claude_Docs__guide"
     ]
   }
 }

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Two read-only project agents check what kept going wrong by hand.** `release-verifier` walks a finished release through every stage — main CI, tag, `release.yml`, the immutable Release and its assets, `gh release verify`, the provenance in both registries, and the app-signed housekeeping commits — and reports pass or fail per check. `changelog-guard` checks a ref against its base: `[Unreleased]` on top, released sections byte-identical to `main`, new entries filed under `[Unreleased]`, and nothing the base deliberately removed brought back — git has filed new entries under a just-released section, and a squash merge has restored struck roadmap items, without either failing anything. Both run on a small model so their output stays out of the main conversation; `AGENTS.md` §8 says when to use them. `.claude/settings.json` also pre-approves `gh run watch`, `gh secret list` (names only — `gh` cannot read a secret's value) and the read-only Claude Docs tools. `git fetch` stays out: `git fetch --upload-pack=<cmd>` runs an arbitrary command, which is why it was removed from the file before.
+
 ### Fixed
 
 - **A rate-limited vulnerability-DB download no longer fails the image gate.** Trivy lists mirror.gcr.io and ghcr.io for its DB but falls back only on errors it classes as temporary, and a 429 on the layer fetch is not one; on 2026-12-16 that turned #163's image gate red with ghcr.io never tried. The first scan in `ci.yml`'s `scan` job, which downloads the DB the other two reuse, now gets one retry with ghcr.io first when it fails.
