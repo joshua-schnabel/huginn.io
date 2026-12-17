@@ -725,7 +725,8 @@ jobs:
   push:
     name: Release · Push image ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
-    # The whole image stage, named once. `if:` narrows this job to push events;
+    # The whole image stage, named once. `if:` narrows this job to push events
+    # and a dispatch on `dev`;
     # it does not loosen the dependency — an `if:` without a status function
     # leaves the implicit `success()` on `needs` in place, so a red `image-gate`
     # still skips this job and, through it, `publish`.

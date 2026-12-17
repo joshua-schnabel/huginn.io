@@ -9,8 +9,8 @@ The pipeline's rationale is [`ci-cd.md`](ci-cd.md); cutting a release is
 
 | Workflow | Trigger | Purpose |
 |---|---|---|
-| `ci.yml` | every PR · push to `dev`/`main` | Quality gates, build-once image, publish to Docker Hub + ghcr |
-| `security.yml` | every PR · every push | ShellCheck, actionlint, Semgrep SAST |
+| `ci.yml` | every PR · push to `dev`/`main` · manual (publishes only on `dev`) | Quality gates, build-once image, publish to Docker Hub + ghcr |
+| `security.yml` | every PR · every push · manual | ShellCheck, actionlint, Semgrep SAST |
 | `advisories.yml` | daily · manual | `cargo deny check advisories` against `dev` and `main`, pushed to or not |
 | `auto-pr.yml` | push to any non-protected branch | Delete mis-named branches |
 | `dependabot-auto-merge.yml` | Dependabot PRs | Retarget security updates onto `dev`; auto-merge patch and minor bumps |
@@ -26,7 +26,9 @@ ones are `lockfile-maintenance.yml`'s.
 
 ## `ci.yml` — quality gates and publish
 
-**Runs on** every pull request and pushes to `dev`/`main` — **not** on tags.
+**Runs on** every pull request and pushes to `dev`/`main` — **not** on tags —
+and on `workflow_dispatch`, which publishes like a push only on `dev`
+([`dev-catchup.yml`](#dev-catchupyml--runs-the-merge-did-not-start) uses it).
 
 That exclusion is load-bearing. The pipeline creates the release tag as its
 final act, so a `v*.*.*` trigger here meant every release built twice: the tag started
@@ -150,7 +152,7 @@ must not (they are the required checks). `needs` orders everything.
 
 ## `security.yml` — ShellCheck, actionlint, Semgrep
 
-**Runs on** every PR and every push. It needs no build, so feedback arrives on
+**Runs on** every PR and every push, and on `workflow_dispatch`. It needs no build, so feedback arrives on
 feature branches before a PR exists.
 
 - **`shellcheck`** — `shellcheck --severity=warning scripts/*.sh`. Semgrep has no

@@ -36,6 +36,10 @@ jobs:
     name: Start missing runs on dev
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # `actions: write` can also dispatch, cancel or delete any other run. That
+    # is acceptable only while nothing but `gh` runs here: no checkout, no
+    # repository script, no `uses:`. Adding any of them puts the token in
+    # reach of that code.
     permissions:
       actions: write   # gh workflow run, and reading run lists
       contents: read   # the dev branch's head commit
