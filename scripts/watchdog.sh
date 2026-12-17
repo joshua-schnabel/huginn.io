@@ -16,8 +16,9 @@
 #     green
 #   - the newest run of a scheduled or release workflow failed — among them
 #     advisories.yml (an advisory without a fix), image-scan.yml, release.yml
-#   - a workflow GitHub disabled, which it does to schedules in a public
-#     repository after 60 days without activity
+#   - a release PR into `main` open longer than two days
+#   - a workflow GitHub disabled for inactivity, which it does to schedules in
+#     a public repository after 60 days without activity
 #   - a suppression in deny.toml or .trivyignore.yaml on `dev` that expires
 #     within EXPIRY_DAYS
 #
@@ -48,16 +49,26 @@ add() { printf '%s\t%s\n' "$1" "$2" >> "$found"; }
 now=$(date -u +%s)
 days_ago() { date -u -d "@$(( now - $1 * 86400 ))" +%Y-%m-%dT%H:%M:%SZ; }
 
-# ── Update PRs open too long ────────────────────────────────────────────────
+# ── Update and release PRs open too long ────────────────────────────────────
 # Only the number: GitHub renders the title, and a title is text others wrote.
+# Branches of this repository only — a fork can name its branch anything.
+# A release PR into `main` should merge within the hour; two days means its
+# checks failed.
 gh pr list --repo "$repo" --state open --limit 100 \
-    --json number,headRefName,createdAt \
-  | jq -r --arg cutoff "$(days_ago "$STALE_DAYS")" '
-      .[] | select((.headRefName | startswith("dependabot/")) or .headRefName == "maintenance/lockfile")
-          | select(.createdAt < $cutoff)
-          | "\(.number)\t\(.createdAt[:10])"' \
-  | while IFS=$'\t' read -r number since; do
-      add "pr-$number" "Update PR #$number has been open since $since."
+    --json number,headRefName,baseRefName,createdAt,isCrossRepository \
+  | jq -r --arg stale "$(days_ago "$STALE_DAYS")" --arg release "$(days_ago 2)" '
+      .[] | select(.isCrossRepository | not)
+          | if (.headRefName | startswith("release/")) and .baseRefName == "main"
+              then select(.createdAt < $release) | "release\t\(.number)\t\(.createdAt[:10])"
+            elif (.headRefName | startswith("dependabot/")) or .headRefName == "maintenance/lockfile"
+              then select(.createdAt < $stale) | "update\t\(.number)\t\(.createdAt[:10])"
+            else empty end' \
+  | while IFS=$'\t' read -r kind number since; do
+      if [ "$kind" = release ]; then
+        add "pr-$number" "Release PR #$number has been open since $since — its checks probably failed."
+      else
+        add "pr-$number" "Update PR #$number has been open since $since."
+      fi
     done
 
 # Every workflow GitHub knows, with its state. Read first and without a
@@ -86,7 +97,8 @@ for branch in dev main; do
     newest "$workflow" '.event == "push" or .event == "workflow_dispatch"' --branch "$branch" \
       | while IFS=$'\t' read -r conclusion url date; do
           case $conclusion in
-            success|skipped|neutral) ;;
+            # A cancelled push run was superseded by a newer push.
+            success|skipped|neutral|cancelled) ;;
             *) add "red-$branch-$workflow" "\`$workflow\` on \`$branch\` is **$conclusion** — [run from $date]($url)." ;;
           esac
         done
@@ -106,7 +118,8 @@ for workflow in advisories.yml image-scan.yml lockfile-maintenance.yml dev-catch
 done
 
 # ── Workflows GitHub switched off ───────────────────────────────────────────
-awk -F'\t' '$2 != "active"' "$work/workflow-states" \
+# For inactivity only: a workflow disabled by hand was disabled on purpose.
+awk -F'\t' '$2 == "disabled_inactivity"' "$work/workflow-states" \
   | while IFS=$'\t' read -r path state; do
       add "disabled-$path" "\`$path\` is **$state** — re-enable it on the Actions tab."
     done
@@ -116,7 +129,9 @@ limit=$(date -u -d "@$(( now + EXPIRY_DAYS * 86400 ))" +%Y%m%d)
 for file in deny.toml .trivyignore.yaml; do
   gh api "repos/$repo/contents/$file?ref=dev" -H 'Accept: application/vnd.github.raw' \
     > "$work/$file" 2>/dev/null || { add "unreadable-$file" "\`$file\` on \`dev\` could not be read."; continue; }
-  grep -oE '(expires|expired_at:) *[0-9]{4}-[0-9]{2}-[0-9]{2}' "$work/$file" \
+  # No dated entry left is the goal, not an error: grep's "no match" (1)
+  # passes, a real failure (2) still stops the script.
+  { grep -oE '(expires|expired_at:) *[0-9]{4}-[0-9]{2}-[0-9]{2}' "$work/$file" || [ $? -eq 1 ]; } \
     | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' | sort -u \
     | while read -r date; do
         if [ "${date//-/}" -le "$limit" ]; then
@@ -163,8 +178,9 @@ fi
 
 # An edit notifies nobody, so a problem that was not there yesterday gets a
 # comment as well.
-old=$(gh issue view "$issue" --repo "$repo" --json body --jq .body \
-        | grep -oE 'watchdog-keys: [^>]*' | cut -d' ' -f2- | tr ' ' '\n' | sed '/^-*$/d' || true)
+# A failed read stops the script rather than making every key look new.
+body=$(gh issue view "$issue" --repo "$repo" --json body --jq .body)
+old=$(grep -oE 'watchdog-keys: [^>]*' <<< "$body" | cut -d' ' -f2- | tr ' ' '\n' | sed '/^-*$/d' || true)
 new=$(comm -13 <(printf '%s\n' "$old" | sort -u) <(cut -f1 "$found") | sed '/^$/d')
 gh issue edit "$issue" --repo "$repo" --body-file "$work/body.md" > /dev/null
 if [ -n "$new" ]; then

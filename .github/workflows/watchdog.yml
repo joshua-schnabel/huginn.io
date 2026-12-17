@@ -42,3 +42,22 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: bash scripts/watchdog.sh
+
+      # The script cannot report its own failure, and a stale issue looks like
+      # a quiet week. Fixed text only, from the same token.
+      - name: Report that the watchdog itself failed
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          text="The watchdog run itself failed, so this issue may be out of date: $RUN_URL"
+          issue=$(gh issue list --label watchdog --state open --json number --jq '.[0].number // empty')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "$text"
+          else
+            gh label create watchdog --force --color B60205 --description "Opened and closed by watchdog.yml" > /dev/null
+            gh issue create --title "Watchdog: the pipeline needs attention" --label watchdog \
+              --assignee "$GITHUB_REPOSITORY_OWNER" --body "$text"
+          fi

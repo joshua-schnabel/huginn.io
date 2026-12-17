@@ -260,15 +260,17 @@ notifies nobody), and closed with "All clear" when the list is empty.
 
 It reports:
 
-- an update PR — Dependabot's or `maintenance/lockfile` — open longer than ten
-  days;
+- an update PR — Dependabot's or `maintenance/lockfile`, from this repository,
+  not a fork — open longer than ten days, and a release PR into `main` open
+  longer than two;
 - the newest push or dispatch run of `ci.yml` or `security.yml` on `dev` or
-  `main` that is not green;
+  `main` that is not green (a cancelled one was superseded and does not count);
 - the newest run of `advisories.yml`, `image-scan.yml`,
   `lockfile-maintenance.yml`, `dev-catchup.yml`, `release.yml` or
   `release-dispatch.yml` failed;
-- a workflow GitHub disabled — it does that to schedules in a public repository
-  after 60 days without activity;
+- a workflow GitHub disabled for inactivity — it does that to schedules in a
+  public repository after 60 days without activity. One disabled by hand is
+  not reported;
 - a suppression in `deny.toml` or `.trivyignore.yaml` on `dev` expiring within
   21 days.
 
@@ -283,7 +285,8 @@ last edited its cron line: `advisories.yml` was red 24 days running,
   the linked run has the detail.
 - Fail-closed: the workflow list is read first and without a fallback, so an
   API error fails the run instead of reading as "all clear". A workflow not yet
-  on `main` is skipped.
+  on `main` is skipped. A failed run comments on the issue, or opens it, with a
+  link to itself — a stale issue would otherwise look like a quiet week.
 - `scripts/watchdog.sh --dry-run` prints the issue body and touches nothing —
   useful locally with `GH_REPO` set.
 - The issue is created with `GITHUB_TOKEN`, so it starts no workflow.

@@ -188,7 +188,9 @@ need `security-events: write` for the SARIF upload, and in `security.yml` that
 permission is scoped to the Semgrep job alone
 — ShellCheck and actionlint only read the tree. `dev-catchup.yml` holds
 `actions: write` to dispatch `ci.yml` and `security.yml` on `dev`, and runs
-nothing but `gh`.
+nothing but `gh`. `watchdog.yml` holds `issues: write` besides reads of Actions,
+pull requests and contents, and runs only `actions/checkout` and its own script;
+`image-scan.yml` only reads.
 
 ### Where the secrets live
 
@@ -264,7 +266,7 @@ What this does and does not protect against:
 | Semgrep `p/rust` · `p/secrets` | source | unsafe patterns, taint flows, hardcoded secrets | ERROR severity |
 | ShellCheck | `scripts/*.sh` | quoting and expansion bugs | severity ≥ warning |
 | actionlint | workflows | unknown inputs, bad `needs`, shell errors in `run:` | any finding |
-| Trivy | image | OS and library CVEs | fixable CRITICAL/HIGH |
+| Trivy | image | OS and library CVEs | fixable CRITICAL/HIGH; the published `:latest` and `:dev` again daily (`image-scan.yml`) |
 
 Semgrep runs twice: a full pass to SARIF that never blocks, and a blocking pass
 on ERROR severity. GitHub code scanning ignores SARIF's `suppressions` property,
@@ -649,7 +651,8 @@ registered on the maintainer's account, from `GPG_PRIVATE_KEY` and
 acts as the maintainer.
 
 `GITHUB_TOKEN` is built in and needs no setup. It carries the ghcr mirror
-(`packages: write`) and the SARIF uploads (`security-events: write`).
+(`packages: write`), the SARIF uploads (`security-events: write`) and the
+watchdog issue (`issues: write`).
 
 Use a Docker Hub **access token**, not the account password, scoped to
 Read/Write/**Delete** on this repository. Delete is required: `publish` removes
