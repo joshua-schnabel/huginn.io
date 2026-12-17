@@ -276,11 +276,11 @@ back.
 
 ### Subagents
 
-Project agents live in `.claude/agents/`. All are read-only and run in their
-own context, so the long output of their checks stays out of the main
-conversation; each file's `model:` matches how much judgement the check
-needs. They report; they never fix, rerun or merge. Use them
-without asking in these cases:
+Project agents live in `.claude/agents/`. They run in their own context, so
+the long output of their checks stays out of the main conversation; each
+file's `model:` matches how much judgement the task needs. They report; they
+never fix, rerun, commit or merge — `adr-scribe` writes its one new file and
+nothing else. Use them without asking in these cases:
 
 - `release-verifier`: once `release.yml` for a version has finished.
 - `changelog-guard`: after merging `main` into a branch, and before reporting
@@ -297,6 +297,16 @@ without asking in these cases:
   findings of the pipeline review, so a fixed class of bug stays fixed.
 - `suppression-steward`: a few weeks before the earliest expiry in
   `.trivyignore.yaml` or `deny.toml`, and after every base-image bump.
+- `docs-drift-checker`: after a release, after a pipeline change, and before
+  a docs PR.
+- `adr-scribe`: once the maintainer has made a decision that constrains
+  future changes and has rejected alternatives. Give it the decision, the
+  reasons and the alternatives; it cannot see the conversation.
+
+Only on the maintainer's request, because it runs on the most expensive
+model: `security-auditor`, a full audit pass for `docs/security-audit.md`.
+Suggest it before a minor or major release, or after large changes to the
+probe result path, the listeners, the container or the pipeline.
 
 ---
 
