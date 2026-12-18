@@ -26,7 +26,10 @@ the few exceptions, each with an expiry and a reachability argument.
 
 **Residual.** Unfixable today means blocking tomorrow: when Debian ships fixes,
 the gate starts failing until the image is rebuilt. That is intended, and it
-makes image currency an operational duty.
+makes image currency an operational duty. Since 2026-12 it fails the release
+into `main` and not every pull request into `dev`, which blocks only what a
+change adds — otherwise the base-image bump that fixes it would wait behind it
+too.
 
 One gap the gate cannot close by itself: Trivy calls a finding *fixed* as soon
 as Debian has the patched package, and distroless rebuilds later. In between the
@@ -34,7 +37,7 @@ gate blocks on something no Dockerfile change can fix. Observed on 2026-10-30
 with a HIGH in libssl3: the newest distroless digest still carried the
 vulnerable version. The bridge is a `.trivyignore.yaml` entry with a short
 expiry and a measured reachability argument — not waiting, which blocks every
-PR, and not a long suppression, which outlives the reason for it.
+release, and not a long suppression, which outlives the reason for it.
 
 ## R6 — A backend outage that outlives the process loses buffered results
 

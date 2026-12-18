@@ -32,12 +32,6 @@ touches those surfaces.
 
 ## Next
 
-**Cut a release.** Everything above the topmost `## [x.y.z]` heading in
-[`CHANGELOG.md`](../CHANGELOG.md) is unreleased, and it carries the dependency
-updates that close the advisories `advisories.yml` reports against `main`. It is
-also the first release that has to prove the signed housekeeping commit: the
-last one failed at signing because the key's passphrase was not in `release`.
-
 **Decide the two base-image suppressions before they lapse on 2027-01-31.**
 `.trivyignore.yaml` suppresses CVE-2026-84782 (libssl3) and CVE-2026-136270
 (glibc) in the distroless base, with the reachability argument at each entry:
@@ -63,6 +57,30 @@ new version. Last checked on 2026-12-12: Semgrep moved to the release `latest`
 pointed at, actionlint was already current. Semgrep's rules are fetched at scan
 time, so an old image still scans with current rules; actionlint's checks are in
 the image. Check again quarterly; the comment at the Semgrep pin says how.
+
+## Self-maintenance
+
+The goal, set by the maintainer on 2026-12-17: the project keeps itself current,
+and a person is involved only when something is wrong. Most of what kept it
+from doing so has been built: gates into `dev` that fail only on what a change
+introduces, Docker bumps classified from the Dockerfile, the lockfile PR
+auto-merged after a cooldown, deprecations as warnings, a daily watchdog issue,
+a daily scan of the published images, a weekly automatic patch release, and
+GitHub's own actions auto-merged. [`workflows.md`](workflows.md) has each.
+What is left:
+
+- [ ] **Stop requiring up-to-date branches on `dev`** (repository setting, the
+  maintainer's to change). The ruleset is strict, and neither GitHub's
+  auto-merge nor, by its documentation, Dependabot updates a branch that is
+  merely behind. #78 waited 22 hours after #77 merged, probably for this reason,
+  and the lockfile PR, enabled for auto-merge three days after its commit,
+  would merge only in a week with no other merge into `dev`. `main` stays
+  strict.
+- [ ] **Watch the first cycles.** The scheduled parts — the lockfile cooldown,
+  the watchdog, the image scan, the automatic release — run from `main` and so
+  start with the first release that contains them. Check the first weekly cycle
+  end to end: a Dependabot merge, the lockfile merge, Friday's release, and a
+  watchdog issue that opens and closes.
 
 ## Pipeline hardening
 

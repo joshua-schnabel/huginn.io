@@ -117,12 +117,18 @@ every `github.ref == 'refs/heads/dev'` check silently reads false. A job with
 | Image · Trivy blocking scan | yes 🚫 | yes 🚫 | yes 🚫 | — |
 | Image · System integration test | yes 🚫 | yes | yes | — |
 | Release · Publish → Docker Hub + ghcr | — | `:dev` + `:x.y.z-dev` | `:latest` + `:x.y.z` | — |
+| Release · Attest provenance | — | yes | yes | — |
+| Release · Tag (`vX.Y.Z`, release app) | — | — | new version only | — |
 | GitHub Release + housekeeping PR | — | — | — | yes |
 
 🚫 blocks · 🚫* Semgrep blocks only on ERROR-severity findings; ShellCheck and
 actionlint block on any finding · 🚫† enforced only on a PR whose base is `main`
 · ➖ runs as a deliberate no-op rather than skipping, because `Source gate`
 counts anything that is not `success` as a failure.
+
+A `workflow_dispatch` of `ci.yml` on `dev` — by hand, or by `dev-catchup.yml`
+for a commit whose push started nothing — runs the "push dev" column. On any
+other ref a dispatch runs the gates and publishes nothing.
 
 **Everything marked 🚫 blocks through one of the three gates**, never by being
 named in the ruleset itself — "Repository settings" below says why, and which
@@ -180,7 +186,11 @@ the repository; `tag` holds `contents: read` and writes with the release app's
 token, which is minted with `contents: write` alone; the Trivy and Semgrep jobs
 need `security-events: write` for the SARIF upload, and in `security.yml` that
 permission is scoped to the Semgrep job alone
-— ShellCheck and actionlint only read the tree.
+— ShellCheck and actionlint only read the tree. `dev-catchup.yml` holds
+`actions: write` to dispatch `ci.yml` and `security.yml` on `dev`, and runs
+nothing but `gh`. `watchdog.yml` holds `issues: write` besides reads of Actions,
+pull requests and contents, and runs only `actions/checkout` and its own script;
+`image-scan.yml` only reads.
 
 ### Where the secrets live
 
@@ -235,8 +245,13 @@ What this does and does not protect against:
   to `main`. A second app — one for tags, one for pull requests — would not
   change that reach, because both environments admit only `main` (and `release`
   also release tags, which only the app can create): reaching either key already
-  means running code that was merged to `main`, at which point the attacker
-  writes to `main` anyway. Decided in 2026-12 as not worth a second app to
+  means running code that was merged to a protected branch, at which point the
+  attacker writes to `main` anyway. That branch is not only `main`:
+  `prepare-dev` and `release-dispatch` check out `dev` and run its
+  `scripts/*.sh` with the app token, so a change merged to `dev` reaches the key
+  at the next release — and since 2026-12 that release can come by itself
+  within a week (`release-dispatch.yml`'s schedule). `dev` sits behind the same rulesets, so the bar is the
+  same. Decided in 2026-12 as not worth a second app to
   install, configure and rotate. Revisit it if either environment ever admits a
   ref that is not merged code.
 - **A merged pull request runs with what its branch is allowed.** Changes under
@@ -248,11 +263,11 @@ What this does and does not protect against:
 
 | Tool | Layer | Finds | Blocks |
 |---|---|---|---|
-| `cargo deny` | dependencies | RustSec advisories, licences, banned crates, unknown registries | every PR and push |
+| `cargo deny` | dependencies | RustSec advisories, licences, banned crates, unknown registries | every PR and push; into `dev` only advisories the change introduces |
 | Semgrep `p/rust` · `p/secrets` | source | unsafe patterns, taint flows, hardcoded secrets | ERROR severity |
 | ShellCheck | `scripts/*.sh` | quoting and expansion bugs | severity ≥ warning |
 | actionlint | workflows | unknown inputs, bad `needs`, shell errors in `run:` | any finding |
-| Trivy | image | OS and library CVEs | fixable CRITICAL/HIGH |
+| Trivy | image | OS and library CVEs | fixable CRITICAL/HIGH; into `dev` only those the new image adds; the published `:latest` and `:dev` again daily (`image-scan.yml`) |
 
 Semgrep runs twice: a full pass to SARIF that never blocks, and a blocking pass
 on ERROR severity. GitHub code scanning ignores SARIF's `suppressions` property,
@@ -280,6 +295,12 @@ still reaches the Security tab. It is meant to stay close to empty, and its
 rules say what an entry has to bring: an `expired_at`, and an argument why the
 vulnerable code cannot be reached in huginn's deployment. What it holds today is
 in the file, each entry with its reasoning.
+
+Into `dev`, both gates compare with the base and fail only on what the change
+adds; the release into `main` stays strict. Without that, a finding on
+something `dev` already carried held every update off `dev`, the one fixing it
+included — see [`workflows.md`](workflows.md#ciyml--quality-gates-and-publish) for the
+mechanics.
 
 ## Architectures
 
@@ -567,13 +588,13 @@ repository secret. In the other order the jobs that need it fail until it is
 set again.
 
 **The `maintenance` environment** (Settings → Environments), for
-`lockfile-maintenance.yml`'s `propose` job — not its `update` job, which
-installs the toolchain and runs `cargo update` without an environment. Its
+`lockfile-maintenance.yml`'s `propose` and `enable` jobs — not `update` or
+`recheck`, which install the toolchain and run without an environment. Its
 deployment-branch rule allows **`main` only** —
 a scheduled run always starts from the default branch, so nothing legitimate is
 turned away, and a workflow file edited on a feature branch cannot reach the
-key. No required reviewers: the job runs weekly, and the PR it opens is where
-the review happens.
+key. No required reviewers: the jobs run unattended, and the PR is merged after
+a three-day cooldown and a recheck rather than a review.
 
 | Kind | Name | Value |
 |---|---|---|
@@ -637,7 +658,8 @@ registered on the maintainer's account, from `GPG_PRIVATE_KEY` and
 acts as the maintainer.
 
 `GITHUB_TOKEN` is built in and needs no setup. It carries the ghcr mirror
-(`packages: write`) and the SARIF uploads (`security-events: write`).
+(`packages: write`), the SARIF uploads (`security-events: write`) and the
+watchdog issue (`issues: write`).
 
 Use a Docker Hub **access token**, not the account password, scoped to
 Read/Write/**Delete** on this repository. Delete is required: `publish` removes
@@ -647,18 +669,38 @@ the two `staging-*` tags once the multi-arch manifest points at their digests.
 
 Dependabot opens one grouped PR per ecosystem — cargo, github-actions, docker —
 weekly, against `dev`, with a 3-day cooldown. `dependabot-auto-merge.yml`
-auto-merges patch and minor bumps of crates and base images; a group containing
+auto-merges patch and minor bumps of crates and base images — a base image's
+bump read from the Dockerfile's diff, because `fetch-metadata` misreads a
+`FROM` with tag and digest; a group containing
 a major waits for review, so you review exactly when a breaking bump is present.
-**GitHub Actions updates always wait for review**: an action runs inside the
-jobs that hold `DOCKERHUB_TOKEN` and the release app's key, and a compromised release
-would otherwise run there unread. Security updates are not
-grouped and not delayed by the cooldown.
+GitHub Actions updates come monthly, in two groups. **GitHub's own**
+(`actions/*`, `github/*`) are auto-merged like crates; **third-party actions
+always wait for review**: an action runs inside the jobs that hold
+`DOCKERHUB_TOKEN` and the release app's key, and a compromised release would
+otherwise run there unread. Security updates are not grouped and not delayed by
+the cooldown.
+
+**Automatic patch releases.** Every Friday `release-dispatch.yml` releases a
+patch on its own when, since the last release, `Cargo.lock` or the
+`Dockerfile`'s `FROM` lines moved on `dev`, nothing else that ships did, no
+release is in flight, and CI and Security are green for `dev`'s head. It
+writes the changelog entry itself. Source, any `Cargo.toml`, `config/`,
+`.cargo/`, the suppression files or any other Dockerfile line wait for the
+maintainer; so does every minor or major. Documentation, `.github/`,
+`.claude/` and `scripts/` ride along — so an auto-merged action bump reaches
+`main`'s credentialed workflows within a week without a human step, which the
+maintainer accepted with the decision on GitHub's own actions. The price,
+accepted on 2026-12-17: dependency code reaches the published image with nobody
+having read it. The cooldowns and the gates — strict on the release into
+`main` — lower that risk; they do not recognise a well-disguised malicious
+crate.
 
 Dependabot's cargo updates reach **direct** dependencies only, and it learns of
 advisories from the GitHub Advisory Database, which does not carry every RustSec
 one. `lockfile-maintenance.yml` covers the rest: a weekly full `cargo update`,
-held to the MSRV floor, opened as one signed PR into `dev` and left for review
-rather than auto-merged — `cargo update` has no cooldown.
+held to the MSRV floor, opened as one signed PR into `dev`, and auto-merged
+once its commit is three days old and a recheck finds no new advisory or yanked
+crate — `cargo update` has no cooldown of its own, so the wait comes after.
 
 Dependabot does **not** update `container:` or `docker run` references
 (dependabot-core#5819). The Semgrep and actionlint images in `security.yml` are

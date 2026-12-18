@@ -9,14 +9,17 @@ The pipeline's rationale is [`ci-cd.md`](ci-cd.md); cutting a release is
 
 | Workflow | Trigger | Purpose |
 |---|---|---|
-| `ci.yml` | every PR · push to `dev`/`main` | Quality gates, build-once image, publish to Docker Hub + ghcr |
-| `security.yml` | every PR · every push | ShellCheck, actionlint, Semgrep SAST |
+| `ci.yml` | every PR · push to `dev`/`main` · manual (publishes only on `dev`) | Quality gates, build-once image, publish to Docker Hub + ghcr |
+| `security.yml` | every PR · every push · manual | ShellCheck, actionlint, Semgrep SAST |
 | `advisories.yml` | daily · manual | `cargo deny check advisories` against `dev` and `main`, pushed to or not |
+| `image-scan.yml` | daily · manual | Trivy on the published `:latest` and `:dev`, pushed to or not |
+| `watchdog.yml` | daily · manual | One issue for everything that needs the maintainer; closed when all is clear |
 | `auto-pr.yml` | push to any non-protected branch | Delete mis-named branches |
 | `dependabot-auto-merge.yml` | Dependabot PRs | Retarget security updates onto `dev`; auto-merge patch and minor bumps |
-| `lockfile-maintenance.yml` | weekly · manual | Full `cargo update` against `dev`, held to the MSRV floor, as one signed PR |
+| `lockfile-maintenance.yml` | weekly · daily · manual | Full `cargo update` against `dev`, held to the MSRV floor, as one signed PR; auto-merged after a three-day cooldown |
 | `release.yml` | `v*.*.*` tag push · manual | GitHub Release, SBOM, test report, housekeeping PR |
-| `release-dispatch.yml` | manual, owner-only | One-click release: pick patch/minor/major |
+| `release-dispatch.yml` | manual, owner-only · weekly | One-click release: pick patch/minor/major; on its own, a patch when only dependencies moved |
+| `dev-catchup.yml` | hourly · manual | Start CI and Security on `dev` for a commit no push started them for |
 
 Dependency updates are configured in `.github/dependabot.yml` — one grouped PR
 per ecosystem (cargo, github-actions, docker), all targeting `dev`. That is
@@ -25,7 +28,9 @@ ones are `lockfile-maintenance.yml`'s.
 
 ## `ci.yml` — quality gates and publish
 
-**Runs on** every pull request and pushes to `dev`/`main` — **not** on tags.
+**Runs on** every pull request and pushes to `dev`/`main` — **not** on tags —
+and on `workflow_dispatch`, which publishes like a push only on `dev`
+([`dev-catchup.yml`](#dev-catchupyml--runs-the-merge-did-not-start) uses it).
 
 That exclusion is load-bearing. The pipeline creates the release tag as its
 final act, so a `v*.*.*` trigger here meant every release built twice: the tag started
@@ -38,15 +43,28 @@ Each job has one responsibility, and the pipeline runs in three stages —
 Job display names carry the stage as a prefix; the gates themselves do not, and
 must not (they are the required checks). `needs` orders everything.
 
-1. **`check`** — `cargo fmt --check` and `cargo clippy -D warnings`.
+1. **`check`** — `cargo fmt --check` and `cargo clippy -D warnings -W deprecated`:
+   every warning fails it except a deprecation, which a dependency update can
+   bring without the code changing.
 2. **`test`** — `cargo test --all --locked` on stable **and** beta. Beta is a
    non-blocking canary (`continue-on-error`): it warns of an upcoming toolchain
    break without gating a merge.
 3. **`supply-chain`** — `cargo deny check`: advisories, licences, banned crates,
-   registry sources. Before it, `Check suppression expiries` fails the job once
-   a `deny.toml` ignore entry's `expires <YYYY-MM-DD>` has passed: cargo-deny
-   accepts only `id` and `reason` on an entry, so the date lives in the reason
-   and is enforced here, or it would be decoration.
+   registry sources. Before it, `Check suppression expiries` flags a `deny.toml`
+   ignore entry whose `expires <YYYY-MM-DD>` has passed: cargo-deny accepts only
+   `id` and `reason` on an entry, so the date lives in the reason and is
+   enforced here, or it would be decoration.
+   **Two gate modes**, shared with `scan`. Into `dev` — a pull request, a push,
+   a dispatch — the job *compares*: `scripts/deny-new-advisories.sh` runs the
+   advisory check on this tree and on its base (`HEAD^1`, the base branch's tip
+   in a pull request's merge commit) and fails only on an advisory the base
+   does not have; an expired suppression is a warning. Everywhere else, the
+   release into `main` above all, it is **strict**: any advisory and any expiry
+   fails. Bans, licences and sources block in both modes. The reason is the
+   deadlock it ends: an advisory against a crate `dev` already carried failed
+   every pull request, the update that would fix it included — `h2` in the
+   autumn of 2026, `chrono` and `url` in November held every update off `dev`
+   for weeks. What is already on `dev` is reported by `advisories.yml`.
 4. **`msrv`** — `cargo check --workspace --all-targets --locked` on exactly the
    toolchain `rust-version` in `Cargo.toml` names, read from the file rather than
    repeated in the workflow. Nothing else builds on the floor: `test` runs
@@ -83,6 +101,13 @@ must not (they are the required checks). `needs` orders everything.
 8. **`scan`** (matrix) — Trivy against that artefact: a full SARIF pass to the
    Security tab, a blocking pass on fixable CRITICAL/HIGH reading
    `.trivyignore.yaml`, and a CycloneDX SBOM kept for 90 days. Never rebuilds.
+   The blocking pass follows `supply-chain`'s gate mode: into `dev`, the same
+   scan of the published `:dev` (read from ghcr.io, per platform) is the base,
+   and `scripts/trivy-new-findings.sh` fails only on what the new image adds —
+   so a CVE in a distroless base upstream has not rebuilt no longer stops every
+   crate bump. If the base scan fails, everything counts as new. Trivy drops an
+   expired suppression on both sides, so an expiry warns on `dev` and blocks
+   the release into `main`.
 9. **`integration`** (matrix, native runner) — `docker load` plus
    `docker compose --no-build`, then `scripts/integration-test.sh` against the
    loaded image.
@@ -149,7 +174,7 @@ must not (they are the required checks). `needs` orders everything.
 
 ## `security.yml` — ShellCheck, actionlint, Semgrep
 
-**Runs on** every PR and every push. It needs no build, so feedback arrives on
+**Runs on** every PR and every push, and on `workflow_dispatch`. It needs no build, so feedback arrives on
 feature branches before a PR exists.
 
 - **`shellcheck`** — `shellcheck --severity=warning scripts/*.sh`. Semgrep has no
@@ -226,6 +251,66 @@ never the log, where a line starting with `::` would be a workflow command.
 - It reports; it does not block anything. The gate is still `ci.yml`, which will
   fail on the next PR for the same reason — this makes sure you hear first.
 
+## `image-scan.yml` — the daily scan of the published images
+
+**Runs** daily on a schedule, and manually. Trivy against
+`ghcr.io/<owner>/huginn:latest` and `:dev`, both platforms, with the verdict of
+`ci.yml`'s blocking pass: fixable CRITICAL/HIGH, read with the
+`.trivyignore.yaml` of the branch the image came from (`main` for `:latest`).
+
+`ci.yml` scans an image once, when it is built. A CVE published later — or a
+fix Debian ships for one, which makes an unfixable finding fixable — went
+unseen until the next push happened to scan again. This is `advisories.yml`'s
+idea applied to the image.
+
+**Gotchas**
+
+- Read from ghcr.io, the mirror: anonymous, and outside Docker Hub's pull limit.
+- A failed vulnerability-DB download gets one retry with ghcr.io first, as in
+  `ci.yml`. A finding fails both attempts.
+- It opens nothing itself. A red run is what `watchdog.yml` reports.
+
+## `watchdog.yml` — one issue, only when something is wrong
+
+**Runs** daily, after the other scheduled workflows, and manually.
+`scripts/watchdog.sh` collects what needs the maintainer and keeps **one issue**
+labelled `watchdog`, assigned to the repository owner: created when the first
+problem appears, edited in place, commented on when a new one appears (an edit
+notifies nobody), and closed with "All clear" when the list is empty.
+
+It reports:
+
+- an update PR — Dependabot's or `maintenance/lockfile`, from this repository,
+  not a fork — open longer than ten days, and a release PR into `main` open
+  longer than two;
+- the newest push or dispatch run of `ci.yml` or `security.yml` on `dev` or
+  `main` that is not green (a cancelled one was superseded and does not count);
+- the newest run of `advisories.yml`, `image-scan.yml`,
+  `lockfile-maintenance.yml`, `dev-catchup.yml`, `release.yml` or
+  `release-dispatch.yml` failed;
+- a workflow GitHub disabled for inactivity — it does that to schedules in a
+  public repository after 60 days without activity. One disabled by hand is
+  not reported;
+- a suppression in `deny.toml` or `.trivyignore.yaml` on `dev` expiring within
+  21 days.
+
+Until 2026-12 the only signal was a mail per failed scheduled run, to whoever
+last edited its cron line: `advisories.yml` was red 24 days running,
+2026-11-18 to 2026-12-11.
+
+**Gotchas**
+
+- The issue names runs and pull requests, **never a vulnerability**. The
+  repository is public, and `AGENTS.md` keeps unfixed findings out of issues;
+  the linked run has the detail.
+- Fail-closed: the workflow list is read first and without a fallback, so an
+  API error fails the run instead of reading as "all clear". A workflow not yet
+  on `main` is skipped. A failed run comments on the issue, or opens it, with a
+  link to itself — a stale issue would otherwise look like a quiet week.
+- `scripts/watchdog.sh --dry-run` prints the issue body and touches nothing —
+  useful locally with `GH_REPO` set.
+- The issue is created with `GITHUB_TOKEN`, so it starts no workflow.
+
 ## `auto-pr.yml` — branch janitor
 
 **Runs on** a push to any branch except `main`, `dev`, `dependabot/**`,
@@ -280,10 +365,22 @@ the step that token.
 
 - **Patch and minor** get `gh pr merge --auto --squash`; the merge completes once
   the required checks are green — for **cargo and docker** only.
-- **GitHub Actions** updates are never auto-merged, whatever their size. An
-  action runs inside the jobs that hold credentials (`push` and `publish` run six
-  with `DOCKERHUB_TOKEN`, `tag` two with the release app's token); a crate or a base
-  image never does. SHA pinning is no defence against a malicious *new*
+- **Docker bumps are classified from the Dockerfile's diff**, not by
+  `fetch-metadata`, which reports `null` or `semver-major` when `FROM` carries a
+  tag and a digest — #132 sat green for 26 days that way. Same image and only
+  the digest changed is a patch (a rebuilt base); same image, same first number
+  and same suffix (`-slim`) is a minor; anything else — another image name such
+  as a new Debian release, another suffix, a file besides the Dockerfile, a line
+  that does not parse — is left for review.
+- **GitHub's own actions** (`actions/*`, `github/*`) are auto-merged like crates,
+  when every name in `fetch-metadata`'s `dependency-names` is one of them.
+  `dependabot.yml` groups them apart from the rest, monthly. Decided on
+  2026-12-17: their publisher is the platform that already holds every secret.
+- **Third-party GitHub Actions** updates are never auto-merged, whatever their size. An
+  action runs inside the jobs that hold credentials (`push` and `publish` with
+  `DOCKERHUB_TOKEN`; `tag`, `prepare-dev` and `release-dispatch` with the release
+  app's key; `lockfile-maintenance`'s `propose` and `enable` with the maintenance app's); a
+  crate or a base image never does. SHA pinning is no defence against a malicious *new*
   release, since Dependabot proposes its SHA, and the cooldown only delays it —
   and what such code does in a job is on record: in March 2025 a compromised
   tj-actions/changed-files dumped every secret of the jobs that ran it into the
@@ -300,6 +397,13 @@ the step that token.
 
 - `--auto` only *queues* the merge, and does nothing at all unless "Allow
   auto-merge" is enabled on the repository.
+- **The merge starts no workflow on `dev`.** GitHub performs it on behalf of the
+  token that enabled auto-merge, here `GITHUB_TOKEN` — the only token a
+  Dependabot-triggered run gets, since such runs receive no Actions or
+  environment secrets — and the recursion guard starts nothing from an event
+  that token caused. #127 and #130 landed on `dev` that way with no CI run:
+  `:dev` kept the previous build until the next human merge.
+  [`dev-catchup.yml`](#dev-catchupyml--runs-the-merge-did-not-start) closes that.
 - The retarget cannot loop: the `base.ref == 'main'` condition makes it a no-op
   once the PR has been moved.
 - This is a workaround for a platform behaviour, not a fix. Making the
@@ -308,8 +412,9 @@ the step that token.
 
 ## `lockfile-maintenance.yml` — the weekly `cargo update`
 
-**Runs** Mondays on a schedule, and manually — from `main` only, because its
-environment allows nothing else. Two jobs: **`update`** checks out `dev`,
+**Runs** Mondays on a schedule (`update`), daily on a second one (`cooldown`),
+and manually with a choice of the two — from `main` only, because its
+environment allows nothing else. Two jobs make the proposal: **`update`** checks out `dev`,
 installs the toolchain and runs `cargo update`, with no environment and a
 read-only token, and hands `Cargo.lock` and the update log on as an artefact;
 **`propose`**, only when the lockfile changed, takes the `maintenance`
@@ -340,14 +445,30 @@ inconsistent lockfile came from Dependabot's updater, not from Cargo.
    a `git push` would be unsigned. The job reads `verification.verified` back
    and **fails** if it is not `true`, because an unsigned commit opens a PR
    whose checks all pass and whose merge stays blocked with nothing failing.
-4. **Open or refresh the PR**, with the update list as its body. Not draft and
-   **not auto-merged**.
+4. **Open or refresh the PR**, with the update list as its body. Not draft. If
+   auto-merge was enabled on the previous commit, it is **disabled before the
+   branch moves**, so the new commit waits its own three days.
+
+Three more make the merge, daily:
+
+5. **`due`** — read-only: is there an open proposal without auto-merge whose
+   commit is at least three days old?
+6. **`recheck`** — no environment, read-only token: `scripts/deny-new-advisories.sh`
+   against the current `dev`, with yanked crates as errors. The gates ran when
+   the commit was made; what three days can change is an advisory against a new
+   release, or a release yanked — which is what the wait is for.
+7. **`enable`** — `maintenance` environment: auto-merge with the app's token,
+   `--match-head-commit` the commit `due` found. The merge GitHub performs later
+   is then the app's and starts CI on `dev`.
 
 **Gotchas**
 
-- **Not auto-merged, on purpose.** Dependabot's `cooldown` holds a fresh release
-  back for days; `cargo update` has no such wait. Every gate runs, and none of
-  them recognises a malicious crate that compiles. Skim the list.
+- **Auto-merged after a cooldown.** Dependabot's `cooldown` holds a fresh release
+  back for days; `cargo update` has none, so the wait comes after the proposal
+  instead of before it. Until 2026-12 the PR waited for a human, and sat for
+  weeks — and with it the transitive fixes it exists for. None of the gates
+  recognises a malicious crate that compiles; the wait is the defence, as it
+  is for Dependabot's updates.
 - The token comes from the `maintenance` **environment**, which only `main` may
   use. Scheduled runs always start from the default branch, so that costs
   nothing — but it means the workflow does nothing until it has been released,
@@ -419,9 +540,10 @@ via `workflow_dispatch` with an existing tag.
 - A failed merge says whether it was a conflict, and in which files. Before,
   every failure read as one — after v1.1.0 a signing failure did.
 
-## `release-dispatch.yml` — one-click release, owner-only
+## `release-dispatch.yml` — one-click release, and the weekly automatic patch
 
-**Runs on** manual `workflow_dispatch` with a `bump` input
+**Runs on** a weekly schedule (Fridays) for an automatic patch release, and on
+manual `workflow_dispatch` with a `bump` input
 (`patch`/`minor`/`major`), **started on `main`**. It releases `dev` regardless —
 it checks `dev` out — but its job takes the `release` environment, which admits
 `main` and `v*.*.*` tags only, so a run started on `dev` gets no secrets.
@@ -443,9 +565,43 @@ it checks `dev` out — but its job takes the `release` environment, which admit
   `scripts/push-signed.sh`, so GitHub signs it as the app. Without the app the
   job fails before anything is pushed.
 
+- **On the schedule**, the owner check is skipped — a schedule runs `main`'s
+  copy of the file, which only a reviewed merge changes — and
+  `scripts/auto-release-check.sh` decides first, before any token is minted.
+  It releases a patch only when, since the newest tag, `Cargo.lock` or the
+  Dockerfile's `FROM` lines changed and every other changed file is on an
+  allowlist that ships nothing (changelog, docs, Markdown, `.github/`,
+  `.claude/`, `scripts/`; renames count as delete plus add); no release PR
+  into `main` is open and `main` is the newest tag's commit; and the newest push or dispatch run of `ci.yml` and
+  `security.yml` on `dev` succeeded for `dev`'s head. It then adds a
+  `Dependencies updated` entry under `### Changed` listing the crates (old →
+  new) and base images that moved. Otherwise it logs why and stops, green.
+
 From the merge on, the normal path takes over. It is an entry point, not a second
 release path: it produces the same PR the manual flow does, and every gate still
 runs on it.
+
+## `dev-catchup.yml` — runs the merge did not start
+
+Hourly (and by hand), it reads `dev`'s head commit and checks whether `ci.yml`
+and `security.yml` each have a push or dispatch run on `dev` for it. Where one
+has none, it starts it with `gh workflow run --ref dev`. `workflow_dispatch` is
+the one event the recursion guard exempts, so this works with `GITHUB_TOKEN`,
+and the dispatched `ci.yml` run publishes `:dev` and `:x.y.z-dev` and attests
+them like a push would.
+
+- **Why it exists:** the auto-merge gotcha above. An auto-merged Dependabot bump
+  is the only routine way a commit reaches `dev` without a run.
+- **A run of any result counts.** A failed run is for a human, or `ci-triage`,
+  to read; restarting it every hour would only hide it.
+- **A commit younger than 15 minutes is left alone**, so a push run that GitHub
+  has not listed yet is not doubled. The next hour picks it up.
+- **What its token can do:** `actions: write` and `contents: read`. The job runs
+  `gh` and nothing from the repository, no third-party action. In `ci.yml` a
+  dispatch publishes only on `dev`; on any other ref it runs the gates alone, and
+  `tag` never runs on a dispatch.
+- **The schedule runs from `main`'s copy** of the file, like every scheduled
+  workflow, so it took effect with the first release that contained it.
 
 ## Related
 

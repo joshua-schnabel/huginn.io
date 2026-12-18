@@ -51,6 +51,9 @@ on:
         required: true
         type: string
 
+# Nothing at workflow level: every job below names exactly what it needs.
+permissions: {}
+
 jobs:
   # ── Resolve which tag this run is about, once ──────────────────────────────
   # Both triggers land here, so no later job has to know which one fired. The
@@ -229,6 +232,16 @@ jobs:
             [ -n "$PUBLISHED" ] && break
             echo "attempt $i: manifest for ${DH_REPO}:${V} not yet visible, retrying in 10s"
             sleep 10
+          done
+
+          # Both values come from outside this job: the tag message and the
+          # registry. Either feeds the SBOM's image reference and the release
+          # notes, so each must look like a digest before anything uses it.
+          for D in "$RECORDED" "$PUBLISHED"; do
+            if [ -n "$D" ] && ! [[ "$D" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::a digest read from $TAG or from the registry is not sha256:<64 hex>; refusing to use it"
+              exit 1
+            fi
           done
 
           if [ -n "$RECORDED" ]; then

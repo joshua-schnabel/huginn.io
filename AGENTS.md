@@ -114,7 +114,7 @@ integration suite, the release version stamp, the release test report),
 
 ```bash
 cargo fmt --all -- --check                                   # format
-cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings -W deprecated
 cargo test --workspace --locked
 cargo deny check                                             # advisories, licences, bans, sources
 cargo llvm-cov --all --lcov --output-path lcov.info --fail-under-lines 80
@@ -184,7 +184,9 @@ GitHub App token, from the `release-tag` environment, and `release.yml` has a
 personal access token so that a tag ruleset can admit the pipeline's identity
 alone; the release and housekeeping PRs use the same app, so no credential in
 the pipeline acts as the maintainer.
-muninn.io hit this at its v0.1.0.
+muninn.io hit this at its v0.1.0. Dependabot's auto-merge hits it too: it is
+enabled with `GITHUB_TOKEN`, the only token a Dependabot run gets, so the merge
+starts nothing on `dev`, and `dev-catchup.yml` dispatches the missing runs.
 
 **One version, in one place.** Internal crates are path dependencies with **no**
 `version =` requirement, and the workspace is `publish = false`. A version
@@ -273,6 +275,43 @@ back.
 - Commit messages explain **why**, and state what was verified. "Verified: X
   passes" beats "should work".
 - Releasing is a runbook, not a habit — [`docs/releasing.md`](docs/releasing.md).
+
+### Subagents
+
+Project agents live in `.claude/agents/`. They run in their own context, so
+the long output of their checks stays out of the main conversation; each
+file's `model:` matches how much judgement the task needs. They report; they
+never fix, rerun, commit or merge — `adr-scribe` writes its one new file and
+nothing else. Use them without asking in these cases:
+
+- `release-verifier`: once `release.yml` for a version has finished.
+- `changelog-guard`: after merging `main` into a branch, and before reporting
+  a PR that touches `CHANGELOG.md` or `docs/roadmap.md` as ready. Git has
+  filed new entries under a just-released section more than once, silently.
+- `ci-triage`: when a run fails, before deciding whether to rerun or fix it.
+  It separates rate limits and flaky tests from real defects and new
+  advisories.
+- `dependabot-reviewer`: for every Dependabot PR that is not auto-merged —
+  above all third-party `github-actions` bumps, which never are. Its verdict
+  informs the maintainer's review and does not replace it.
+- `workflow-auditor`: before reporting as ready any PR that touches
+  `.github/workflows/`, or a script a workflow runs. Its rules are the
+  findings of the pipeline review, so a fixed class of bug stays fixed.
+- `suppression-steward`: a few weeks before the earliest expiry in
+  `.trivyignore.yaml` or `deny.toml`, and after every base-image bump.
+- `docs-drift-checker`: after a release, after a pipeline change, and before
+  a docs PR.
+- `adr-scribe`: once the maintainer has made a decision that constrains
+  future changes and has rejected alternatives. Give it the decision, the
+  reasons and the alternatives; it cannot see the conversation.
+
+Only on the maintainer's request, because it runs on the most expensive
+model: `security-auditor`, a full audit pass for `docs/security-audit.md`.
+Suggest it before a minor or major release, or after large changes to the
+probe result path, the listeners, the container or the pipeline. This
+repository is public: an unfixed CRITICAL or HIGH finding goes to the
+maintainer and into a private security advisory, never into a commit, PR or
+issue before a release contains the fix.
 
 ---
 
