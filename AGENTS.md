@@ -278,7 +278,13 @@ back.
 
 ### Subagents
 
-Project agents live in `.claude/agents/`. They run in their own context, so
+The agents come from the `pipeline` plugin of
+[pipeline-template](https://github.com/joshua-schnabel/pipeline-template), the
+pipeline standard huginn.io and muninn.io share; `.claude/settings.json` names
+it, and Claude Code offers to install it when the repository is trusted. They
+are called `pipeline:<name>` (`pipeline:ci-triage`), take this project's names
+from [`.github/pipeline-profile.yml`](.github/pipeline-profile.yml), and are
+changed in that repository, not here. They run in their own context, so
 the long output of their checks stays out of the main conversation; each
 file's `model:` matches how much judgement the task needs. They report; they
 never fix, rerun, commit or merge — `adr-scribe` writes its one new file and
@@ -301,6 +307,10 @@ nothing else. Use them without asking in these cases:
   `.trivyignore.yaml` or `deny.toml`, and after every base-image bump.
 - `docs-drift-checker`: after a release, after a pipeline change, and before
   a docs PR.
+- `conformance-auditor` and `settings-auditor`: after a pipeline change, or
+  when pipeline-template changed, to compare this project with the standard —
+  the files and the repository settings respectively. A deliberate deviation
+  goes into the profile's `deviations`, with its reason.
 - `adr-scribe`: once the maintainer has made a decision that constrains
   future changes and has rejected alternatives. Give it the decision, the
   reasons and the alternatives; it cannot see the conversation.
