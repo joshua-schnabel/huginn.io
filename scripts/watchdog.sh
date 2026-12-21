@@ -16,7 +16,8 @@
 #     green
 #   - the newest run of a scheduled or release workflow failed — among them
 #     advisories.yml (an advisory without a fix), image-scan.yml, release.yml
-#   - a release PR into `main` open longer than two days
+#   - a release PR into `main`, or the housekeeping PR a release opens into
+#     `dev`, open longer than two days
 #   - a workflow GitHub disabled for inactivity, which it does to schedules in
 #     a public repository after 60 days without activity
 #   - a suppression in deny.toml or .trivyignore.yaml on `dev` that expires
@@ -52,20 +53,26 @@ days_ago() { date -u -d "@$(( now - $1 * 86400 ))" +%Y-%m-%dT%H:%M:%SZ; }
 # ── Update and release PRs open too long ────────────────────────────────────
 # Only the number: GitHub renders the title, and a title is text others wrote.
 # Branches of this repository only — a fork can name its branch anything.
-# A release PR into `main` should merge within the hour; two days means its
-# checks failed.
+# A release PR into `main` should merge within the hour, and so should the
+# housekeeping PR a release opens into `dev`, which carries auto-merge; two days
+# means their checks failed. The housekeeping PR after v1.1.7 (#183) sat
+# blocked for three days on a hung advisory fetch before anyone looked.
 gh pr list --repo "$repo" --state open --limit 100 \
     --json number,headRefName,baseRefName,createdAt,isCrossRepository \
   | jq -r --arg stale "$(days_ago "$STALE_DAYS")" --arg release "$(days_ago 2)" '
       .[] | select(.isCrossRepository | not)
           | if (.headRefName | startswith("release/")) and .baseRefName == "main"
               then select(.createdAt < $release) | "release\t\(.number)\t\(.createdAt[:10])"
+            elif (.headRefName | startswith("release/")) and .baseRefName == "dev"
+              then select(.createdAt < $release) | "housekeeping\t\(.number)\t\(.createdAt[:10])"
             elif (.headRefName | startswith("dependabot/")) or .headRefName == "maintenance/lockfile"
               then select(.createdAt < $stale) | "update\t\(.number)\t\(.createdAt[:10])"
             else empty end' \
   | while IFS=$'\t' read -r kind number since; do
       if [ "$kind" = release ]; then
         add "pr-$number" "Release PR #$number has been open since $since — its checks probably failed."
+      elif [ "$kind" = housekeeping ]; then
+        add "pr-$number" "Housekeeping PR #$number into dev has been open since $since — its checks probably failed."
       else
         add "pr-$number" "Update PR #$number has been open since $since."
       fi

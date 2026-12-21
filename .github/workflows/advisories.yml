@@ -56,8 +56,10 @@ jobs:
           toolchain: stable
       - name: Install cargo-deny
         run: cargo install cargo-deny --locked
+      # Through the retry wrapper: the advisory-database fetch at the start of
+      # the check has hung twice; see the script's header.
       - name: cargo deny check advisories
-        run: cargo deny check advisories
+        run: bash scripts/cargo-deny-retry.sh check advisories
       # A red run used to say only *what* matched. This turns it into the steps
       # to take, on the run's summary page, so the morning a run fails does not
       # start with rereading deny.toml and releasing.md.

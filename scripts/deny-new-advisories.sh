@@ -26,13 +26,14 @@
 #   Run from the root of the tree under test. Both trees are judged by this
 #   tree's deny.toml, so a suppression added here applies to both sides. Extra
 #   options go to `cargo deny check` on both runs, e.g. `-D yanked`.
-# Needs: cargo-deny, jq.
+# Needs: cargo-deny, jq, and cargo-deny-retry.sh next to this script.
 
 set -euo pipefail
 
 base_manifest="${1:?usage: $0 <base-manifest-path> [<check option>...]}"
 shift
 config="$PWD/deny.toml"
+here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -42,7 +43,9 @@ trap 'rm -rf "$work"' EXIT
 findings() {
   local manifest=$1 out=$2
   shift 2
-  cargo deny --format json --locked --config "$config" \
+  # Through the retry wrapper, which starts a hung attempt again; its notices
+  # go to stdout, so $out.json holds cargo-deny's JSON alone.
+  bash "$here/cargo-deny-retry.sh" --format json --locked --config "$config" \
     --manifest-path "$manifest" check "$@" advisories 2> "$out.json" || true
   if ! jq -e 'select(.type == "summary")' "$out.json" > /dev/null 2>&1; then
     echo "::error::cargo deny did not complete for $manifest"

@@ -371,12 +371,20 @@ Both rulesets:
   - `Source gate` — covers `check`, `test`, `supply-chain`, `msrv`, `coverage`, `version-gate`
   - `Image gate` — covers `build`, `scan`, `integration`
   - `Security gate` — covers `shellcheck`, `actionlint`, `semgrep`
-- require branches to be up to date before merging;
 - require signed commits;
 - disallow force pushes and deletion.
 
-They differ in one rule: `dev` permits a squash merge, `main` only a merge
-commit, per the branch model above.
+They differ in two rules:
+
+- **Up to date before merging:** required on `main`, not on `dev`. Neither
+  GitHub's auto-merge nor Dependabot updates a branch that is merely behind, so
+  on `dev` every auto-merged update PR waited for the next merge to pass it by
+  — a lockfile PR could sit for a week. The release into `main` stays strict.
+- **Merge method:** `main` permits only a merge commit, per the branch model
+  above. `dev` permits a squash, which feature branches use, and a merge
+  commit, which only the housekeeping PR after a release uses: it carries
+  `main`'s release commits into `dev`'s ancestry, and a squash would discard
+  exactly that (`release.yml`, the step that opens it).
 
 Those three membership lists are a reader's aid. The authority is each gate's
 `needs` in the workflow, and that is the only copy that can be wrong without

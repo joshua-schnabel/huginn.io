@@ -69,13 +69,6 @@ a daily scan of the published images, a weekly automatic patch release, and
 GitHub's own actions auto-merged. [`workflows.md`](workflows.md) has each.
 What is left:
 
-- [ ] **Stop requiring up-to-date branches on `dev`** (repository setting, the
-  maintainer's to change). The ruleset is strict, and neither GitHub's
-  auto-merge nor, by its documentation, Dependabot updates a branch that is
-  merely behind. #78 waited 22 hours after #77 merged, probably for this reason,
-  and the lockfile PR, enabled for auto-merge three days after its commit,
-  would merge only in a week with no other merge into `dev`. `main` stays
-  strict.
 - [ ] **Watch the first cycles.** The scheduled parts — the lockfile cooldown,
   the watchdog, the image scan, the automatic release — run from `main` and so
   start with the first release that contains them. Check the first weekly cycle

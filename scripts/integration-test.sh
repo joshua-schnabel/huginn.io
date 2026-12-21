@@ -129,11 +129,11 @@ UNAUTHED=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:9464/metrics
 pass "Prometheus endpoint rejects unauthenticated scrapes (401)"
 PROM=$(curl -sf -H "Authorization: Bearer $METRICS_KEY" "http://localhost:9464/metrics") \
   || fail "Prometheus endpoint on :9464 not reachable with the API key"
-echo "$PROM" | grep -q '^# TYPE huginn_probe_success gauge$' \
+grep -q '^# TYPE huginn_probe_success gauge$' <<< "$PROM" \
   || fail "Prometheus output lacks the huginn_probe_success family"
-echo "$PROM" | grep -q 'huginn_probe_success{probe="tls-cert",type="tls",target="tls-endpoint:443"} 1' \
+grep -q 'huginn_probe_success{probe="tls-cert",type="tls",target="tls-endpoint:443"} 1' <<< "$PROM" \
   || fail "Prometheus output lacks the tls-cert success sample"
-echo "$PROM" | grep -q 'huginn_probe_tls_cert_expiry_days{probe="tls-cert"' \
+grep -q 'huginn_probe_tls_cert_expiry_days{probe="tls-cert"' <<< "$PROM" \
   || fail "Prometheus output lacks the tls_cert_expiry_days gauge"
 pass "Prometheus endpoint serves huginn_probe_* gauges"
 
@@ -276,8 +276,12 @@ pass "Container runs with the hardening docker-compose.yml applies"
 # An `if`, not `grep -q … && fail`: under `set -e` that chain returns non-zero
 # in the case where grep finds nothing, which is the case this is supposed to
 # pass on.
-if docker inspect "$CID" --format '{{range .Config.Env}}{{println .}}{{end}}' \
-     | grep -qiE '(token|password|secret|api_key)='; then
+# Read into a variable first: with `grep -q` at the end of a pipe, grep can
+# exit on the first match while docker is still writing, docker dies of
+# SIGPIPE, and under pipefail the `if` reads that as "no match" — a test that
+# passes exactly when it should fail.
+container_env=$(docker inspect "$CID" --format '{{range .Config.Env}}{{println .}}{{end}}')
+if grep -qiE '(token|password|secret|api_key)=' <<< "$container_env"; then
   fail "a secret-looking value is present in the container environment"
 fi
 pass "No secret in the container environment"

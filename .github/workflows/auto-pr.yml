@@ -38,7 +38,7 @@ jobs:
           REPO: ${{ github.repository }}
           BRANCH: ${{ github.ref_name }}
         run: |
-          if ! printf '%s' "$BRANCH" | grep -qE '^(feature|fix|chore|docs|test)/.+'; then
+          if ! grep -qE '^(feature|fix|chore|docs|test)/.+' <<< "$BRANCH"; then
             echo "::warning::Branch '$BRANCH' does not match naming convention. Deleting."
             gh api -X DELETE "/repos/${REPO}/git/refs/heads/${BRANCH}"
           fi
