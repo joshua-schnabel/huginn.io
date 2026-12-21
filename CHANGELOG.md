@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The watchdog reports tool pins Dependabot cannot see.** Dependabot does not read a `cargo install --version`, a `docker run` image or a `container:` image, so `cargo-llvm-cov` and the actionlint and Semgrep images stayed where they were while everything else moved; when first checked on 2026-12-21, two of the three were a release behind. The daily watchdog now compares `cargo-llvm-cov` and actionlint with their newest stable release that is at least a week old, and the Semgrep image with the digest its `latest` tag points to. It also flags a `cargo-llvm-cov` install line and cache key that disagree, and a pin it can no longer find.
+
 ### Changed
 
 - **The project agents come from the shared pipeline standard.** The nine agents in `.claude/agents/` moved to [pipeline-template](https://github.com/joshua-schnabel/pipeline-template), which huginn.io and muninn.io share, and return as the Claude Code plugin `pipeline`, together with two new ones that audit a project's files and settings against the standard. `.github/pipeline-profile.yml` gives them this project's names.
