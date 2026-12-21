@@ -1,0 +1,41 @@
+# .github/pipeline-profile.yml — this project's side of the pipeline standard.
+#
+# Read by the shared agents and skills of joshua-schnabel/pipeline-template,
+# which this project uses as a Claude Code plugin (.claude/settings.json).
+# No workflow reads it. Everything here is public information: names, never
+# secrets. The format is specified in pipeline-template's standard/profile.md.
+
+# The commit of pipeline-template this project was last audited against.
+standard: "af491ed"
+
+image:
+  name: "huginn"
+  title: "huginn.io"
+  description: "Lightweight infrastructure probe monitor"
+  dockerhub: "jschnabel/huginn"
+  ghcr: "ghcr.io/joshua-schnabel/huginn"
+  platforms: ["linux/amd64", "linux/arm64"]
+
+apps:
+  release: "huginn-release"
+  maintenance: "huginn-maintenance"
+
+release:
+  assets: ["huginn-{version}.cdx.json", "test-report.md"]
+  housekeeping_branch: "release/prepare-after-v{version}"
+
+workspace:
+  crate_prefix: "huginn"
+  source_dirs: ["huginn/src", "crates"]
+
+docs:
+  pipeline: "docs/ci-cd.md"
+  workflows: "docs/workflows.md"
+  releasing: "docs/releasing.md"
+  roadmap: "docs/roadmap.md"
+  security_audit: "docs/security-audit.md"
+  adr: "docs/adr"
+
+# Deliberate deviations from the standard. An audit reports these as N/A with
+# the reason instead of FAIL.
+deviations: []
