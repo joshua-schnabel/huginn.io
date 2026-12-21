@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.7] - 2026-12-18
+
 ### Added
 
 - **Dependency updates are released without the maintainer.** Every Friday `release-dispatch.yml` releases a patch on its own when, since the last release, `Cargo.lock` or the Dockerfile's `FROM` lines moved on `dev`, nothing else that ships did, no release is already in flight, and CI and Security are green for its head. It writes its own changelog entry, listing the crates and base images that moved. Anything else — source, a `Cargo.toml` (the MSRV included), `config/`, `.cargo/`, the suppression files, any other Dockerfile line — still waits for a release the maintainer starts, and so does every minor or major. The price, accepted deliberately: dependency code reaches the published image with nobody having read it. The cooldowns and the gates lower that risk, and the release into `main` stays strict on every one of them, but they do not recognise a well-disguised malicious crate. GitHub Actions updates now come monthly in two groups. GitHub's own actions (`actions/*`, `github/*`) are auto-merged like crates, recognised by every dependency name rather than the branch. Third-party actions still wait for review, because some run in jobs that hold credentials.
@@ -310,7 +312,8 @@ Fixes the tail of the release path. huginn's own code is untouched — the image
 - Documentation: `README.md`, `docs/getting-started.md`, `docs/configuration.md`, `docs/influxdb.md`, `docs/security.md`, `docs/troubleshooting.md`
 - `CONTRIBUTING.md` with branching workflow, PR process, Conventional Commits, release process
 
-[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.6...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.7...HEAD
+[1.1.7]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.7
 [1.1.6]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.6
 [1.1.5]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.5
 [1.1.4]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.4
