@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.8] - 2026-12-21
+
 ### Added
 
 - **The watchdog reports tool pins Dependabot cannot see.** Dependabot does not read a `cargo install --version`, a `docker run` image or a `container:` image, so `cargo-llvm-cov` and the actionlint and Semgrep images stayed where they were while everything else moved; when first checked on 2026-12-21, two of the three were a release behind. The daily watchdog now compares `cargo-llvm-cov` and actionlint with their newest stable release that is at least a week old, and the Semgrep image with the digest its `latest` tag points to. It also flags a `cargo-llvm-cov` install line and cache key that disagree, and a pin it can no longer find.
@@ -327,7 +329,8 @@ Fixes the tail of the release path. huginn's own code is untouched — the image
 - Documentation: `README.md`, `docs/getting-started.md`, `docs/configuration.md`, `docs/influxdb.md`, `docs/security.md`, `docs/troubleshooting.md`
 - `CONTRIBUTING.md` with branching workflow, PR process, Conventional Commits, release process
 
-[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.7...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.8...HEAD
+[1.1.8]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.8
 [1.1.7]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.7
 [1.1.6]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.6
 [1.1.5]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.5
