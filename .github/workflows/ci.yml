@@ -162,7 +162,11 @@ jobs:
     name: Source · Supply-Chain Security
     runs-on: ubuntu-latest
     needs: check
-    timeout-minutes: 20
+    # Room for the worst case of cargo-deny-retry.sh, which the comparison
+    # calls twice: 2 × 3 attempts of two minutes, on top of installing
+    # cargo-deny. Past the limit the job ends as cancelled, and the clear
+    # error the script prints never appears.
+    timeout-minutes: 30
     env:
       GATE: ${{ (github.base_ref || github.ref_name) == 'dev' && 'compare' || 'strict' }}
     steps:
@@ -209,9 +213,11 @@ jobs:
       # what it adds there, and nothing published later turns them red.
       - name: cargo deny check bans licenses sources
         run: cargo deny check bans licenses sources
+      # Through the retry wrapper: the advisory-database fetch at the start of
+      # every advisories check has hung twice; see the script's header.
       - name: cargo deny check advisories
         if: env.GATE == 'strict'
-        run: cargo deny check advisories
+        run: bash scripts/cargo-deny-retry.sh check advisories
       - name: cargo deny check advisories, against the base
         if: env.GATE == 'compare'
         run: |
@@ -251,7 +257,7 @@ jobs:
         id: floor
         run: |
           floor=$(grep -m1 -E '^rust-version[[:space:]]*=' Cargo.toml | cut -d'"' -f2)
-          if ! printf '%s' "$floor" | grep -qE '^[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
+          if ! grep -qE '^[0-9]+\.[0-9]+(\.[0-9]+)?$' <<< "$floor"; then
             echo "::error file=Cargo.toml::could not read rust-version (got '$floor')"
             exit 1
           fi
@@ -959,7 +965,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          if git ls-remote --tags origin "refs/tags/v${VERSION}" | grep -q .; then
+          if [ -n "$(git ls-remote --tags origin "refs/tags/v${VERSION}")" ]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
             echo "Tag v${VERSION} already exists — skipping tag creation"
           else

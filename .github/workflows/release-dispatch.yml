@@ -131,10 +131,10 @@ jobs:
           # The changelog side goes through the shared script rather than a bare
           # grep: it validates SemVer before printing, and this value reaches a
           # shell, a branch name and a git tag.
-          TAG_V=$(git tag -l 'v*' --sort=-v:refname | head -1 | sed 's/^v//')
+          TAG_V=$(git tag -l 'v*' --sort=-v:refname | sed -n '1{s/^v//;p;}')
           # Same SemVer pattern as scripts/changelog-version.sh. Only the release
           # app can create v* tags, but this value reaches arithmetic below.
-          if [ -n "$TAG_V" ] && ! printf '%s' "$TAG_V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
+          if [ -n "$TAG_V" ] && ! grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$' <<< "$TAG_V"; then
             echo "::error::the newest v* tag is not SemVer; refusing to bump from it"
             exit 1
           fi
@@ -152,7 +152,7 @@ jobs:
           N="${MA}.${MI}.${PA}"
           echo "Base $BASE + $BUMP -> $N"
 
-          if git ls-remote --tags origin "refs/tags/v${N}" | grep -q .; then
+          if [ -n "$(git ls-remote --tags origin "refs/tags/v${N}")" ]; then
             echo "::error::tag v${N} already exists"; exit 1
           fi
 

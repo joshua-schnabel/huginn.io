@@ -65,6 +65,13 @@ must not (they are the required checks). `needs` orders everything.
    every pull request, the update that would fix it included — `h2` in the
    autumn of 2026, `chrono` and `url` in November held every update off `dev`
    for weeks. What is already on `dev` is reported by `advisories.yml`.
+   The blocking advisories checks — the strict one here, both runs of
+   `deny-new-advisories.sh` (here, and in `lockfile-maintenance.yml`'s
+   `recheck`) and `advisories.yml`'s — run through
+   `scripts/cargo-deny-retry.sh`: cargo-deny fetches the advisory database
+   first, and that fetch hung for five minutes twice in December 2026. An
+   attempt that runs past two minutes is stopped and started again, up to
+   three times; any other failure is returned at once.
 4. **`msrv`** — `cargo check --workspace --all-targets --locked` on exactly the
    toolchain `rust-version` in `Cargo.toml` names, read from the file rather than
    repeated in the workflow. Nothing else builds on the floor: `test` runs
@@ -281,8 +288,8 @@ notifies nobody), and closed with "All clear" when the list is empty.
 It reports:
 
 - an update PR — Dependabot's or `maintenance/lockfile`, from this repository,
-  not a fork — open longer than ten days, and a release PR into `main` open
-  longer than two;
+  not a fork — open longer than ten days, and a release PR into `main` or the
+  housekeeping PR a release opens into `dev` open longer than two;
 - the newest push or dispatch run of `ci.yml` or `security.yml` on `dev` or
   `main` that is not green (a cancelled one was superseded and does not count);
 - the newest run of `advisories.yml`, `image-scan.yml`,

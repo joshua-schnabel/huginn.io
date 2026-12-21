@@ -37,7 +37,7 @@ fi
 # Same SemVer shape scripts/changelog-version.sh enforces. The callers take this
 # from a changelog heading or a workflow input, so it is validated here too
 # rather than trusted to have been validated upstream.
-if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
+if ! grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$' <<< "$VERSION"; then
   echo "::error::'$VERSION' is not a valid SemVer version" >&2
   exit 1
 fi
