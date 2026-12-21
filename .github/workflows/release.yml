@@ -76,7 +76,10 @@ jobs:
         env:
           RAW: ${{ inputs.tag || github.ref_name }}
         run: |
-          if ! printf '%s' "$RAW" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
+          # The whole string, not line by line: a dispatch input can hold a
+          # newline, and a second line would reach $GITHUB_OUTPUT below as a
+          # second `tag=`.
+          if ! [[ $RAW =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::'$RAW' is not a vX.Y.Z tag"
             exit 1
           fi

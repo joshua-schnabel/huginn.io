@@ -50,5 +50,16 @@
       "PowerShell(git push * --force*)",
       "PowerShell(git push * -f*)"
     ]
+  },
+  "extraKnownMarketplaces": {
+    "pipeline-template": {
+      "source": {
+        "source": "github",
+        "repo": "joshua-schnabel/pipeline-template"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "pipeline@pipeline-template": true
   }
 }

@@ -35,7 +35,7 @@ if [ -z "$version" ]; then
 fi
 
 # SemVer 2.0.0: x.y.z with optional -prerelease and +build metadata.
-if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
+if ! grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$' <<< "$version"; then
   echo "::error::'$version' in $CHANGELOG is not a valid SemVer version" >&2
   exit 1
 fi

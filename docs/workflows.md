@@ -65,6 +65,13 @@ must not (they are the required checks). `needs` orders everything.
    every pull request, the update that would fix it included — `h2` in the
    autumn of 2026, `chrono` and `url` in November held every update off `dev`
    for weeks. What is already on `dev` is reported by `advisories.yml`.
+   The blocking advisories checks — the strict one here, both runs of
+   `deny-new-advisories.sh` (here, and in `lockfile-maintenance.yml`'s
+   `recheck`) and `advisories.yml`'s — run through
+   `scripts/cargo-deny-retry.sh`: cargo-deny fetches the advisory database
+   first, and that fetch hung for five minutes twice in December 2026. An
+   attempt that runs past two minutes is stopped and started again, up to
+   three times; any other failure is returned at once.
 4. **`msrv`** — `cargo check --workspace --all-targets --locked` on exactly the
    toolchain `rust-version` in `Cargo.toml` names, read from the file rather than
    repeated in the workflow. Nothing else builds on the floor: `test` runs
@@ -281,8 +288,8 @@ notifies nobody), and closed with "All clear" when the list is empty.
 It reports:
 
 - an update PR — Dependabot's or `maintenance/lockfile`, from this repository,
-  not a fork — open longer than ten days, and a release PR into `main` open
-  longer than two;
+  not a fork — open longer than ten days, and a release PR into `main` or the
+  housekeeping PR a release opens into `dev` open longer than two;
 - the newest push or dispatch run of `ci.yml` or `security.yml` on `dev` or
   `main` that is not green (a cancelled one was superseded and does not count);
 - the newest run of `advisories.yml`, `image-scan.yml`,
@@ -292,7 +299,17 @@ It reports:
   public repository after 60 days without activity. One disabled by hand is
   not reported;
 - a suppression in `deny.toml` or `.trivyignore.yaml` on `dev` expiring within
-  21 days.
+  21 days;
+- a tool pin Dependabot cannot see that is behind: the `cargo-llvm-cov`
+  version in `ci.yml` and `release.yml` and the actionlint image in
+  `security.yml`, each against its newest stable release that has been out
+  for a week; the Semgrep image against the digest its `latest` tag points
+  to, since Semgrep promotes to `latest` only after a release has settled.
+  Also reported: a `cargo-llvm-cov` install line and cache key that disagree,
+  and a pin the script can no longer find in a file it read — otherwise a
+  reworded pin would quietly stop being checked. The releases come from
+  crates.io, GitHub and Docker Hub; if one cannot be reached, the run log
+  warns and the pin is checked the next day.
 
 Until 2026-12 the only signal was a mail per failed scheduled run, to whoever
 last edited its cron line: `advisories.yml` was red 24 days running,
@@ -310,6 +327,9 @@ last edited its cron line: `advisories.yml` was red 24 days running,
 - `scripts/watchdog.sh --dry-run` prints the issue body and touches nothing —
   useful locally with `GH_REPO` set.
 - The issue is created with `GITHUB_TOKEN`, so it starts no workflow.
+- Only a value matching a strict version, digest or date pattern from those
+  three services is used or printed; anything else counts as a failed
+  lookup.
 
 ## `auto-pr.yml` — branch janitor
 
