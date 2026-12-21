@@ -300,13 +300,16 @@ It reports:
   not reported;
 - a suppression in `deny.toml` or `.trivyignore.yaml` on `dev` expiring within
   21 days;
-- a tool pin Dependabot cannot see, behind a release that has been out for a
-  week: the `cargo-llvm-cov` version in `ci.yml` and `release.yml` (and a
-  disagreement between its install line and its cache key), the actionlint
-  image in `security.yml` against its newest GitHub release, and the Semgrep
-  image against the digest its `latest` tag points to. The newest releases
-  come from crates.io, GitHub and Docker Hub; if one of them cannot be
-  reached, the run log warns and the pin is checked the next day.
+- a tool pin Dependabot cannot see that is behind: the `cargo-llvm-cov`
+  version in `ci.yml` and `release.yml` and the actionlint image in
+  `security.yml`, each against its newest stable release that has been out
+  for a week; the Semgrep image against the digest its `latest` tag points
+  to, since Semgrep promotes to `latest` only after a release has settled.
+  Also reported: a `cargo-llvm-cov` install line and cache key that disagree,
+  and a pin the script can no longer find in a file it read — otherwise a
+  reworded pin would quietly stop being checked. The releases come from
+  crates.io, GitHub and Docker Hub; if one cannot be reached, the run log
+  warns and the pin is checked the next day.
 
 Until 2026-12 the only signal was a mail per failed scheduled run, to whoever
 last edited its cron line: `advisories.yml` was red 24 days running,
@@ -324,8 +327,9 @@ last edited its cron line: `advisories.yml` was red 24 days running,
 - `scripts/watchdog.sh --dry-run` prints the issue body and touches nothing —
   useful locally with `GH_REPO` set.
 - The issue is created with `GITHUB_TOKEN`, so it starts no workflow.
-- Only a value matching a strict version or digest pattern from those three
-  services is used or printed; the rest of their answer is discarded.
+- Only a value matching a strict version, digest or date pattern from those
+  three services is used or printed; anything else counts as a failed
+  lookup.
 
 ## `auto-pr.yml` — branch janitor
 

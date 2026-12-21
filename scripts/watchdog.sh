@@ -23,7 +23,7 @@
 #   - a suppression in deny.toml or .trivyignore.yaml on `dev` that expires
 #     within EXPIRY_DAYS
 #   - a tool pin Dependabot cannot see (cargo-llvm-cov, the actionlint and
-#     Semgrep images) behind a release that is PIN_COOLDOWN_DAYS old
+#     Semgrep images) that is behind, or that can no longer be found
 #
 # The issue names runs and pull requests, never a vulnerability: the repository
 # is public, and AGENTS.md keeps unfixed findings out of issues. The run log
@@ -155,37 +155,72 @@ done
 # `cargo install --version`, a `docker run` image or a `container:` image, so
 # those pins sat still while everything around them moved: on 2026-12-21
 # cargo-llvm-cov and the Semgrep image were each a release behind, and nothing
-# said so. Each is compared here with its newest release, once that release
-# is PIN_COOLDOWN_DAYS old — the same caution as the dependency cooldown.
+# said so.
 #
-# The answers come from crates.io, GitHub and Docker Hub. Only a value that
-# matches a strict pattern is used or printed. A lookup that fails is a
+# cargo-llvm-cov and actionlint are compared with their newest stable release
+# that is at least PIN_COOLDOWN_DAYS old — the same caution as the dependency
+# cooldown, and measured per release, so a project that releases every few
+# days cannot hide a pin that is many releases behind. Semgrep is compared
+# with the digest its `latest` tag points to: Semgrep promotes a release to
+# `latest` only after it has been out for a while, which is its own cooldown.
+#
+# The answers come from crates.io, GitHub and Docker Hub and are untrusted.
+# Only a value that matches a strict version, digest or date pattern is used
+# or printed; anything else counts as a failed lookup. A failed lookup is a
 # warning in the run log, not an issue line: an outage of someone else's API
-# is nothing the maintainer has to do.
+# is nothing the maintainer has to do. A pin that can no longer be found in
+# a file that was read is an issue line — otherwise a reworded pin would
+# quietly stop being checked.
 ua="$repo watchdog (https://github.com/$repo)"
 pin_since=$(days_ago "$PIN_COOLDOWN_DAYS")
 semver='^[0-9]+\.[0-9]+\.[0-9]+$'
+dated='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$'
 skip() { echo "::warning::Could not look up the newest $1; its pin was not checked today."; }
+# True if version $1 is higher than version $2.
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }
+# Every match of an extended regex in a file, one per line; no match is not
+# an error.
+matches() { grep -oE "$1" "$2" || [ $? -eq 1 ]; }
 
+read_ok=" "
 for file in ci.yml release.yml security.yml; do
-  gh api "repos/$repo/contents/.github/workflows/$file?ref=dev" -H 'Accept: application/vnd.github.raw' \
-    > "$work/pin-$file" 2>/dev/null \
-    || { add "unreadable-$file" "\`.github/workflows/$file\` on \`dev\` could not be read."; : > "$work/pin-$file"; }
+  if gh api "repos/$repo/contents/.github/workflows/$file?ref=dev" -H 'Accept: application/vnd.github.raw' \
+       > "$work/pin-$file" 2>/dev/null; then
+    read_ok+="$file "
+  else
+    add "unreadable-$file" "\`.github/workflows/$file\` on \`dev\` could not be read."
+  fi
 done
+missing() { add "pin-missing-$1" "The $2 pin was not found in \`$1\` on \`dev\` — the watchdog no longer checks it. Adjust the pattern in \`scripts/watchdog.sh\`."; }
 
-# cargo-llvm-cov: the install line and the cache key in ci.yml and release.yml
-# must agree — a key left behind restores the old binary.
-llvm=$({ grep -ohE 'cargo-llvm-cov(-\$\{\{ runner\.os \}\}-| --version )[0-9]+\.[0-9]+\.[0-9]+' \
-           "$work/pin-ci.yml" "$work/pin-release.yml" || [ $? -eq 1 ]; } \
-         | grep -oE '[0-9]+\.[0-9]+\.[0-9]+$' | sort -u | tr '\n' ' ' | sed 's/ $//')
+# cargo-llvm-cov: in ci.yml and release.yml, an install line and a cache key,
+# all four naming the same version — a key left behind restores the old binary.
+llvm=""
+for file in ci.yml release.yml; do
+  [[ $read_ok == *" $file "* ]] || continue
+  install=$(matches 'cargo install cargo-llvm-cov --version [0-9]+\.[0-9]+\.[0-9]+' "$work/pin-$file" | sed 's/.* //')
+  key=$(matches 'cargo-llvm-cov-\$\{\{ runner\.os \}\}-[0-9]+\.[0-9]+\.[0-9]+' "$work/pin-$file" | sed 's/.*-//')
+  if [ -z "$install" ] || [ -z "$key" ]; then
+    missing "$file" "cargo-llvm-cov (install line and cache key)"
+    continue
+  fi
+  llvm+="$install"$'\n'"$key"$'\n'
+done
+llvm=$(sort -u <<< "$llvm" | sed '/^$/d' | tr '\n' ' ' | sed 's/ $//')
 if [[ $llvm == *" "* ]]; then
   add "pin-llvm-cov-disagree" "The \`cargo-llvm-cov\` pins in \`ci.yml\` and \`release.yml\` disagree ($llvm) — install line and cache \`key:\` must name the same version."
 elif [ -n "$llvm" ]; then
+  # Newest stable, not yanked, old enough. `.versions` is newest first, but
+  # sorting does not rely on that.
   if crate=$(curl -fsS --max-time 30 -A "$ua" https://crates.io/api/v1/crates/cargo-llvm-cov) \
-     && latest=$(jq -r '.crate.max_stable_version // empty' <<< "$crate") \
-     && [[ $latest =~ $semver ]]; then
-    out=$(jq -r --arg v "$latest" '.versions[] | select(.num == $v) | .created_at' <<< "$crate")
-    if [ "$latest" != "$llvm" ] && [[ $out < $pin_since ]]; then
+     && release=$(jq -r --arg since "$pin_since" '
+          [(.versions // [])[] | select(.yanked | not)
+             | select(.num | test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))
+             | select(.created_at < $since) | "\(.num)\t\(.created_at)"][]' <<< "$crate" \
+          | sort -t "$(printf '\t')" -k1,1V | tail -n 1) \
+     && IFS=$'\t' read -r latest out <<< "$release" \
+     && [[ $latest =~ $semver ]] && [[ $out =~ $dated ]]; then
+    if newer "$latest" "$llvm"; then
       add "pin-llvm-cov-$latest" "\`cargo-llvm-cov\` is pinned at $llvm; $latest is out since ${out:0:10}. Bump the \`--version\` and the cache \`key:\` in \`ci.yml\` and \`release.yml\` together."
     fi
   else
@@ -193,14 +228,19 @@ elif [ -n "$llvm" ]; then
   fi
 fi
 
-# actionlint: the image tag in security.yml against the newest GitHub release.
-pinned=$({ grep -oE 'rhysd/actionlint:[0-9]+\.[0-9]+\.[0-9]+@' "$work/pin-security.yml" || [ $? -eq 1 ]; } \
-          | sed -n '1{s/.*://;s/@$//;p;}')
-if [ -n "$pinned" ]; then
-  if release=$(gh api repos/rhysd/actionlint/releases/latest --jq '"\(.tag_name)\t\(.published_at)"') \
-     && IFS=$'\t' read -r latest out <<< "$release" && latest=${latest#v} \
-     && [[ $latest =~ $semver ]]; then
-    if [ "$latest" != "$pinned" ] && [[ $out < $pin_since ]]; then
+# actionlint: the image tag in security.yml against its GitHub releases.
+if [[ $read_ok == *" security.yml "* ]]; then
+  pinned=$(matches 'rhysd/actionlint:[0-9]+\.[0-9]+\.[0-9]+@sha256:' "$work/pin-security.yml" \
+             | sed -n '1{s/^[^:]*://;s/@.*//;p;}')
+  if [ -z "$pinned" ]; then
+    missing security.yml actionlint
+  elif release=$(gh api 'repos/rhysd/actionlint/releases?per_page=30' --jq \
+          '.[] | select((.draft or .prerelease) | not) | "\(.tag_name)\t\(.published_at)"' 2>/dev/null \
+          | sed 's/^v//' | awk -F'\t' -v s="$pin_since" '$2 < s' \
+          | sort -t "$(printf '\t')" -k1,1V | tail -n 1) \
+     && IFS=$'\t' read -r latest out <<< "$release" \
+     && [[ $latest =~ $semver ]] && [[ $out =~ $dated ]]; then
+    if newer "$latest" "$pinned"; then
       add "pin-actionlint-$latest" "The actionlint image in \`security.yml\` is $pinned; $latest is out since ${out:0:10}. Pin the new tag with its digest."
     fi
   else
@@ -208,22 +248,28 @@ if [ -n "$pinned" ]; then
   fi
 fi
 
-# Semgrep: the pinned digest against the one `latest` points to. Not the
-# newest tag — Semgrep publishes releases before promoting them to `latest`.
-pinned=$({ grep -oE 'semgrep/semgrep:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}' "$work/pin-security.yml" || [ $? -eq 1 ]; } \
-          | sed -n '1p')
-if [ -n "$pinned" ]; then
+# Semgrep: the pinned digest against the one `latest` points to — not the
+# newest tag, which Semgrep publishes before promoting it.
+if [[ $read_ok == *" security.yml "* ]]; then
+  pinned=$(matches 'semgrep/semgrep:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}' "$work/pin-security.yml" | sed -n '1p')
   hub=https://hub.docker.com/v2/repositories/semgrep/semgrep/tags
-  if tag=$(curl -fsS --max-time 30 -A "$ua" "$hub/latest") \
-     && digest=$(jq -r '.digest // empty' <<< "$tag") && out=$(jq -r '.last_updated // empty' <<< "$tag") \
+  if [ -z "$pinned" ]; then
+    missing security.yml Semgrep
+  elif digest=$(curl -fsS --max-time 30 -A "$ua" "$hub/latest" | jq -r '.digest // empty') \
      && [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
-    if [ "$digest" != "${pinned#*@}" ] && [[ $out < $pin_since ]]; then
-      # Which version `latest` is, for the message; the digest is what counts.
-      latest=$(curl -fsS --max-time 30 -A "$ua" "$hub?page_size=50&ordering=last_updated" \
-                 | jq -r --arg d "$digest" '[.results[] | select(.digest == $d) | .name][]' \
-                 | grep -E "$semver" | sed -n '1p' || true)
+    if [ "$digest" != "${pinned#*@}" ]; then
+      # Which version `latest` is, and since when, for the message only.
+      release=$(curl -fsS --max-time 30 -A "$ua" "$hub?page_size=50&ordering=last_updated" \
+                  | jq -r --arg d "$digest" '(.results // [])[] | select(.digest == $d) | "\(.name)\t\(.last_updated)"' \
+                  | grep -E '^[0-9]+\.[0-9]+\.[0-9]+'$'\t' | sed -n '1p' || true)
+      IFS=$'\t' read -r latest out <<< "$release" || true
+      if [[ $latest =~ $semver ]] && [[ $out =~ $dated ]]; then
+        what="$latest since ${out:0:10}"
+      else
+        what="a newer image"
+      fi
       pinned=${pinned#*:}
-      add "pin-semgrep-${digest:7:12}" "The Semgrep image in \`security.yml\` is ${pinned%@*}; \`latest\` points to ${latest:-a newer image} since ${out:0:10}. Pin that tag with its multi-arch digest."
+      add "pin-semgrep-${digest:7:12}" "The Semgrep image in \`security.yml\` is ${pinned%@*}; \`latest\` now points to $what. Pin that tag with its multi-arch digest."
     fi
   else
     skip semgrep
