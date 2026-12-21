@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A hung advisory-database fetch no longer blocks a pull request for days.** Twice in December the fetch at the start of a `cargo deny` advisories check hung for five minutes and failed the check — once during the v1.1.7 release, once on the housekeeping PR after it, which then sat blocked for three days. The blocking advisories checks now run through `scripts/cargo-deny-retry.sh`, which stops an attempt after two minutes, removes the git lock files a killed fetch leaves behind, and tries again up to three times. Findings and real errors are returned at once, never retried.
+- **The watchdog reports a stuck housekeeping PR.** The pull request a release opens into `dev` carries auto-merge, so two days open means its checks failed; it is now an issue line like a release PR into `main`.
+- **The integration suite's secret check can no longer pass when it should fail.** It piped `docker inspect` into `grep -q`; under `pipefail`, grep's early exit could kill the writer, and the `if` read that as "no secret found". The same pattern is gone from every workflow and script, because shellcheck 0.12 flags it (SC2337) and would have turned the Security gate red the day the runner shipped it.
+- **A release by dispatch validates the whole tag input**, not each line of it, so a second line cannot reach the step's outputs.
+
+### Changed
+
+- **The project agents come from the shared pipeline standard.** The nine agents in `.claude/agents/` moved to [pipeline-template](https://github.com/joshua-schnabel/pipeline-template), which huginn.io and muninn.io share, and return as the Claude Code plugin `pipeline`, together with two new ones that audit a project's files and settings against the standard. `.github/pipeline-profile.yml` gives them this project's names.
+
 ## [1.1.7] - 2026-12-18
 
 ### Added

@@ -500,6 +500,8 @@ with `gh pr merge --auto`, which does nothing without it.
 **Enable both "Allow merge commits" and "Allow squash merging"** (same page).
 The branch model uses one of each: `feature/* → dev` squashes, `dev → main`
 keeps a merge commit, and `release-dispatch.yml` asks for `--merge` explicitly.
+The housekeeping PR a release opens into `dev` merges with a merge commit too,
+to carry `main`'s release commits into `dev`'s ancestry.
 With merge commits disabled the release PR is opened but auto-merge warns and
 you merge it by hand.
 

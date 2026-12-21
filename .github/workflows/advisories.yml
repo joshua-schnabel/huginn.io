@@ -40,7 +40,9 @@ jobs:
   advisories:
     name: Advisories · ${{ matrix.ref }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # cargo-deny is compiled every run (no cache here), and
+    # cargo-deny-retry.sh may take three attempts of two minutes.
+    timeout-minutes: 25
     strategy:
       # One branch's result says nothing about the other's.
       fail-fast: false

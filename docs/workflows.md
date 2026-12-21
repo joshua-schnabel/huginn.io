@@ -65,7 +65,9 @@ must not (they are the required checks). `needs` orders everything.
    every pull request, the update that would fix it included — `h2` in the
    autumn of 2026, `chrono` and `url` in November held every update off `dev`
    for weeks. What is already on `dev` is reported by `advisories.yml`.
-   Every advisories check, here and in `advisories.yml`, runs through
+   The blocking advisories checks — the strict one here, both runs of
+   `deny-new-advisories.sh` (here, and in `lockfile-maintenance.yml`'s
+   `recheck`) and `advisories.yml`'s — run through
    `scripts/cargo-deny-retry.sh`: cargo-deny fetches the advisory database
    first, and that fetch hung for five minutes twice in December 2026. An
    attempt that runs past two minutes is stopped and started again, up to
