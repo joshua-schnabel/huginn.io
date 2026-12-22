@@ -517,8 +517,10 @@ the job on a missing or malformed value.
   No environment; the token reads this repository and public release lists.
 - **`propose`** takes the `maintenance` environment, commits the file through
   the Git database API (signed by GitHub, like the lockfile PR), and opens or
-  refreshes the PR from `maintenance/tool-pins`. If the open PR already holds
-  exactly that file, it leaves it alone.
+  refreshes the PR from `maintenance/tool-pins`. If an open PR already holds
+  exactly that file, it leaves it alone; a PR the maintainer closed is offered
+  again the next week. It checks the file it got from `look` before signing
+  it: comments and the three pins, each once, in their strict form.
 
 **Gotchas**
 

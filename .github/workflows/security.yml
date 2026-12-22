@@ -96,7 +96,11 @@ jobs:
           persist-credentials: false
       - name: Read the Semgrep pin
         id: pin
-        run: echo "image=$(bash scripts/tool-pins.sh get SEMGREP_IMAGE)" >> "$GITHUB_OUTPUT"
+        # Assigned first: a failed substitution inside `echo` would not
+        # stop the step, and the job would fail later, somewhere else.
+        run: |
+          pin=$(bash scripts/tool-pins.sh get SEMGREP_IMAGE)
+          echo "image=$pin" >> "$GITHUB_OUTPUT"
 
       # Pass 1: full scan → SARIF, uploaded to the Security tab (never blocks).
       - name: Semgrep – full scan (SARIF)

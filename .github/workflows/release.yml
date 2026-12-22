@@ -126,7 +126,11 @@ jobs:
       # fails for it — re-running such a release needs the old pin by hand.
       - name: Read the cargo-llvm-cov pin
         id: pin
-        run: echo "llvm-cov=$(bash scripts/tool-pins.sh get CARGO_LLVM_COV)" >> "$GITHUB_OUTPUT"
+        # Assigned first: a failed substitution inside `echo` would not
+        # stop the step, and the job would fail later, somewhere else.
+        run: |
+          pin=$(bash scripts/tool-pins.sh get CARGO_LLVM_COV)
+          echo "llvm-cov=$pin" >> "$GITHUB_OUTPUT"
       - name: Cache cargo-llvm-cov
         id: cache-llvm-cov
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

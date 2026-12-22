@@ -33,7 +33,7 @@ name: Tool pins
 #
 # The branch is `maintenance/tool-pins`, which auto-pr.yml ignores with the
 # rest of `maintenance/**`. It is rebuilt from current `dev` each week, and
-# left alone when it already holds exactly the proposed file, so an open PR
+# left alone when an open PR already holds exactly the proposed file, so it
 # does not rerun its checks for nothing.
 on:
   schedule:
@@ -65,13 +65,18 @@ jobs:
       - name: Check out dev, without a credential
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: dev
+          # TEMPORARY: the PR's own head while the pull_request trigger exists.
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || 'dev' }}
           persist-credentials: false
 
       - name: Move each pin to its newest settled release
         id: look
         env:
           GH_TOKEN: ${{ github.token }}
+        # `shell: bash` for pipefail: under the default `bash -e` the step
+        # would take `tee`'s status, and an update that died half-way would
+        # pass with a partly rewritten file.
+        shell: bash
         run: |
           echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           bash scripts/tool-pins.sh update | tee "$RUNNER_TEMP/moved.txt"
@@ -138,16 +143,37 @@ jobs:
             exit 1
           fi
 
+          # The artefact crossed a job boundary, and this job holds the key: check
+          # it before signing it. Comments and blank lines, and each of the three
+          # pins exactly once, in the form scripts/tool-pins.sh accepts — nothing
+          # else. (No checkout here, so the patterns are repeated.)
+          bad=$(grep -vE '^(#.*)?$|^CARGO_LLVM_COV=[0-9]+\.[0-9]+\.[0-9]+$|^ACTIONLINT_IMAGE=rhysd/actionlint:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$|^SEMGREP_IMAGE=semgrep/semgrep:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$' "$PINS" || true)
+          if [ -n "$bad" ]; then
+            echo "::error::the proposed tool-pins.env has a line that is not a comment or a valid pin"
+            exit 1
+          fi
+          for name in CARGO_LLVM_COV ACTIONLINT_IMAGE SEMGREP_IMAGE; do
+            if [ "$(grep -c "^$name=" "$PINS")" != 1 ]; then
+              echo "::error::$name must appear exactly once in the proposed tool-pins.env"
+              exit 1
+            fi
+          done
+
           # Only the lines the script printed, and only if they look like one.
           moved=$(grep -E '^[A-Z_]+: [a-z0-9./:-]+ -> [a-z0-9./:-]+$' "$MOVED" || true)
 
           blob=$(jq -n --rawfile f "$PINS" '{content: ($f | @base64), encoding: "base64"}' \
             | gh api -X POST "$api/blobs" --input - --jq .sha)
 
-          # Already proposed: the open branch holds this very file. Leave it,
-          # so its checks are not rerun for nothing.
-          current=$(gh api "repos/${GITHUB_REPOSITORY}/contents/.github/tool-pins.env?ref=${BRANCH}" \
-                      --jq .sha 2>/dev/null || true)
+          # Already proposed: an open PR's branch holds this very file. Leave it,
+          # so its checks are not rerun for nothing. Only for an open PR — one
+          # the maintainer closed is offered again.
+          state=$(gh pr view "$BRANCH" --json state --jq .state 2>/dev/null || echo NONE)
+          current=""
+          if [ "$state" = "OPEN" ]; then
+            current=$(gh api "repos/${GITHUB_REPOSITORY}/contents/.github/tool-pins.env?ref=${BRANCH}" \
+                        --jq .sha 2>/dev/null || true)
+          fi
           if [ "$current" = "$blob" ]; then
             echo "The open proposal already holds these pins; nothing to do."
             exit 0
@@ -186,7 +212,6 @@ jobs:
             echo "**Not merged automatically.** These tools run in CI as third-party code, like a third-party action. Check the release notes for anything that changes what a job reads from them — \`scripts/test-report.sh\` reads cargo-llvm-cov's coverage table — then merge."
           } > "$RUNNER_TEMP/body.md"
 
-          state=$(gh pr view "$BRANCH" --json state --jq .state 2>/dev/null || echo NONE)
           if [ "$state" = "OPEN" ]; then
             gh pr edit "$BRANCH" --body-file "$RUNNER_TEMP/body.md"
             echo "Refreshed the open PR."
