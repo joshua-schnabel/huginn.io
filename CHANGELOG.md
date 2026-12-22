@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.9] - 2026-12-22
+
+### Changed
+
+- **The tool pins Dependabot cannot see are bumped by a weekly pull request.** The `cargo-llvm-cov` version and the actionlint and Semgrep images moved from the workflows into `.github/tool-pins.env`, which the workflows read at run time. `tool-pins.yml` moves each to its newest release that has been out for a week (for Semgrep, the tag `latest` points to) and opens one signed PR into `dev`, which the maintainer merges. The pins left the workflows so that the maintenance app can move them without the Workflows permission it deliberately lacks. The watchdog's own lookup of these pins is replaced by its usual reports: a PR open too long, a failed run.
+
 ## [1.1.8] - 2026-12-21
 
 ### Added
@@ -327,7 +333,8 @@ Fixes the tail of the release path. huginn's own code is untouched — the image
 - Documentation: `README.md`, `docs/getting-started.md`, `docs/configuration.md`, `docs/influxdb.md`, `docs/security.md`, `docs/troubleshooting.md`
 - `CONTRIBUTING.md` with branching workflow, PR process, Conventional Commits, release process
 
-[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.8...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.9...HEAD
+[1.1.9]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.9
 [1.1.8]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.8
 [1.1.7]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.7
 [1.1.6]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.6

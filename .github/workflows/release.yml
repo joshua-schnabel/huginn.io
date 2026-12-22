@@ -120,15 +120,28 @@ jobs:
           toolchain: stable
           components: llvm-tools-preview
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # The pin is read from the tag's own .github/tool-pins.env, so the report
+      # is built with the tools that release was tested with. A tag from before
+      # that file existed (v1.1.8 and older) has no pin to read, and this job
+      # fails for it — re-running such a release needs the old pin by hand.
+      - name: Read the cargo-llvm-cov pin
+        id: pin
+        # Assigned first: a failed substitution inside `echo` would not
+        # stop the step, and the job would fail later, somewhere else.
+        run: |
+          pin=$(bash scripts/tool-pins.sh get CARGO_LLVM_COV)
+          echo "llvm-cov=$pin" >> "$GITHUB_OUTPUT"
       - name: Cache cargo-llvm-cov
         id: cache-llvm-cov
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-llvm-cov
-          key: cargo-llvm-cov-${{ runner.os }}-0.8.7
+          key: cargo-llvm-cov-${{ runner.os }}-${{ steps.pin.outputs.llvm-cov }}
       - name: Install cargo-llvm-cov
         if: steps.cache-llvm-cov.outputs.cache-hit != 'true'
-        run: cargo install cargo-llvm-cov --version 0.8.7 --locked
+        env:
+          VERSION: ${{ steps.pin.outputs.llvm-cov }}
+        run: cargo install cargo-llvm-cov --version "$VERSION" --locked
 
       # `shell: bash` for the pipefail it brings. The default `bash -e` takes the
       # exit status of the *last* command in a pipeline, which is `tee` — so a
@@ -529,7 +542,7 @@ jobs:
       # The action's post step revokes the token when the job ends.
       - name: Mint a one-hour app token
         id: app
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}

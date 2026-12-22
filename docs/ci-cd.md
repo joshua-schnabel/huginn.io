@@ -207,7 +207,7 @@ secrets only to a job running on a ref its deployment rule admits.
 | `registry` | `DOCKERHUB_TOKEN` | `dev`, `main` | `ci.yml` `push` and `publish` |
 | `release-tag` | `RELEASE_APP_PRIVATE_KEY` | `main` | `ci.yml` `tag` |
 | `release` | `RELEASE_APP_PRIVATE_KEY` | `main`, tags `v*.*.*` | `release-dispatch.yml`; `release.yml` `prepare-dev` |
-| `maintenance` | `MAINTENANCE_APP_PRIVATE_KEY` | `main` | `lockfile-maintenance.yml` |
+| `maintenance` | `MAINTENANCE_APP_PRIVATE_KEY` | `main` | `lockfile-maintenance.yml`, `tool-pins.yml` |
 
 Each job takes one environment, so each environment holds what its jobs need and
 nothing more. The tag push has an environment to itself because it is the one
@@ -599,7 +599,8 @@ set again.
 
 **The `maintenance` environment** (Settings → Environments), for
 `lockfile-maintenance.yml`'s `propose` and `enable` jobs — not `update` or
-`recheck`, which install the toolchain and run without an environment. Its
+`recheck`, which install the toolchain and run without an environment — and
+`tool-pins.yml`'s `propose`, not its `look`. Its
 deployment-branch rule allows **`main` only** —
 a scheduled run always starts from the default branch, so nothing legitimate is
 turned away, and a workflow file edited on a feature branch cannot reach the
@@ -615,8 +616,10 @@ a three-day cooldown and a recheck rather than a review.
 by your account and installed on **this repository only** — on *All
 repositories* the same key would reach every one of them. Repository
 permissions **Contents: write** and **Pull requests: write**, nothing else, and
-in particular not *Workflows*: a lockfile update never touches
-`.github/workflows/`, and without that permission a stolen key cannot either.
+in particular not *Workflows*: neither a lockfile update nor a tool-pin bump
+touches `.github/workflows/` — the tool pins were moved into
+`.github/tool-pins.env` for exactly that reason — and without that permission
+a stolen key cannot either.
 Webhook **inactive** — the app reacts to nothing. The private key is the
 long-lived secret; rotate it by generating a new one on the app's page and
 deleting the old.
@@ -713,8 +716,10 @@ once its commit is three days old and a recheck finds no new advisory or yanked
 crate — `cargo update` has no cooldown of its own, so the wait comes after.
 
 Dependabot does **not** update `container:` or `docker run` references
-(dependabot-core#5819). The Semgrep and actionlint images in `security.yml` are
-pinned by digest and need a manual bump; both say so at the pin.
+(dependabot-core#5819), nor a `cargo install --version`. The Semgrep and
+actionlint images and the `cargo-llvm-cov` version are therefore pinned in
+`.github/tool-pins.env`, and `tool-pins.yml` proposes their bumps weekly as a
+PR the maintainer merges.
 
 ## Local equivalents
 
