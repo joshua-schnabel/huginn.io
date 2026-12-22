@@ -126,11 +126,10 @@ updates:
   # tag in prose — name the field, not the number.
   #
   # NOT covered, and Dependabot cannot be made to: `container:` and `docker run`
-  # references inside the workflows (dependabot-core#5819). The Semgrep and
-  # actionlint images in security.yml are pinned by digest and need a manual
-  # bump; both say so at the pin. The same holds for the cargo-llvm-cov
-  # version in ci.yml and release.yml. scripts/watchdog.sh reports each of
-  # these once a newer release is a week old.
+  # references inside the workflows (dependabot-core#5819), and a
+  # `cargo install --version`. The Semgrep and actionlint images and the
+  # cargo-llvm-cov version are pinned in .github/tool-pins.env instead, and
+  # tool-pins.yml proposes their bumps.
   - package-ecosystem: docker
     directory: "/"
     target-branch: dev
