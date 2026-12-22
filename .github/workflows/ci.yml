@@ -300,10 +300,10 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-llvm-cov
-          key: cargo-llvm-cov-${{ runner.os }}-0.8.7
+          key: cargo-llvm-cov-${{ runner.os }}-0.9.4
       - name: Install cargo-llvm-cov
         if: steps.cache-llvm-cov.outputs.cache-hit != 'true'
-        run: cargo install cargo-llvm-cov --version 0.8.7 --locked
+        run: cargo install cargo-llvm-cov --version 0.9.4 --locked
       - name: Run coverage
         run: cargo llvm-cov --all --lcov --output-path lcov.info --fail-under-lines 80
       - name: Upload LCOV report
