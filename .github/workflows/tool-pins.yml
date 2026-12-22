@@ -39,6 +39,9 @@ on:
   schedule:
     - cron: "23 5 * * 3"   # Wednesdays, clear of Monday's lockfile run and Friday's release
   workflow_dispatch:
+  # TEMPORARY, for testing `look` on its own pull request; removed before merge.
+  pull_request:
+    paths: [".github/workflows/tool-pins.yml", ".github/tool-pins.env", "scripts/tool-pins.sh"]
 
 permissions: {}
 
@@ -96,7 +99,7 @@ jobs:
     name: Open or refresh the PR into dev
     runs-on: ubuntu-latest
     needs: look
-    if: needs.look.outputs.changed == 'true'
+    if: needs.look.outputs.changed == 'true' && github.event_name != 'pull_request'
     timeout-minutes: 10
     environment: maintenance
     # The writes come from the app token; GITHUB_TOKEN gets nothing.
