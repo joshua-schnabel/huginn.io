@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The tool pins Dependabot cannot see are bumped by a weekly pull request.** The `cargo-llvm-cov` version and the actionlint and Semgrep images moved from the workflows into `.github/tool-pins.env`, which the workflows read at run time. `tool-pins.yml` moves each to its newest release that has been out for a week (for Semgrep, the tag `latest` points to) and opens one signed PR into `dev`, which the maintainer merges. The pins left the workflows so that the maintenance app can move them without the Workflows permission it deliberately lacks. The watchdog's own lookup of these pins is replaced by its usual reports: a PR open too long, a failed run.
+
 ## [1.1.8] - 2026-12-21
 
 ### Added

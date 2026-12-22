@@ -17,6 +17,7 @@ The pipeline's rationale is [`ci-cd.md`](ci-cd.md); cutting a release is
 | `auto-pr.yml` | push to any non-protected branch | Delete mis-named branches |
 | `dependabot-auto-merge.yml` | Dependabot PRs | Retarget security updates onto `dev`; auto-merge patch and minor bumps |
 | `lockfile-maintenance.yml` | weekly · daily · manual | Full `cargo update` against `dev`, held to the MSRV floor, as one signed PR; auto-merged after a three-day cooldown |
+| `tool-pins.yml` | weekly · manual | Moves the tool pins Dependabot cannot see (`.github/tool-pins.env`) to their newest settled release, as one signed PR the maintainer merges |
 | `release.yml` | `v*.*.*` tag push · manual | GitHub Release, SBOM, test report, housekeeping PR |
 | `release-dispatch.yml` | manual, owner-only · weekly | One-click release: pick patch/minor/major; on its own, a patch when only dependencies moved |
 | `dev-catchup.yml` | hourly · manual | Start CI and Security on `dev` for a commit no push started them for |
@@ -24,7 +25,8 @@ The pipeline's rationale is [`ci-cd.md`](ci-cd.md); cutting a release is
 Dependency updates are configured in `.github/dependabot.yml` — one grouped PR
 per ecosystem (cargo, github-actions, docker), all targeting `dev`. That is
 Dependabot config, not a workflow. It covers direct crates only; the transitive
-ones are `lockfile-maintenance.yml`'s.
+ones are `lockfile-maintenance.yml`'s, and the tools the workflows run outside
+`uses:` are `tool-pins.yml`'s.
 
 ## `ci.yml` — quality gates and publish
 
@@ -85,7 +87,8 @@ must not (they are the required checks). `needs` orders everything.
 5. **`coverage`** — `cargo llvm-cov --fail-under-lines 80`, **workspace-aggregate
    line** coverage, not per-file and not regions. Uploads `lcov.info` and writes
    the percentage into the job summary, computed from the file's `LF`/`LH`
-   records. The `cargo-llvm-cov` binary is pinned and cached; `cargo-deny` is
+   records. The `cargo-llvm-cov` binary is pinned in `.github/tool-pins.env`
+   and cached under its version; `cargo-deny` is
    deliberately left on the latest release so it keeps picking up new advisory
    classes. Depends on `check`, **not** on `test`, so it runs alongside the two
    toolchain legs: it runs the whole suite itself under instrumentation, so
@@ -209,8 +212,12 @@ feature branches before a PR exists.
 - Findings suppressed by a reviewed in-code `// nosemgrep: <rule>` comment are
   stripped before the SARIF upload. GitHub ignores SARIF's `suppressions`
   property, so they would otherwise stay open in the Security tab forever.
-- Both the Semgrep and actionlint images are pinned by digest and Dependabot
-  does not update `container:`/`docker run` references — they need a manual bump.
+- Both the Semgrep and actionlint images are pinned by tag and digest in
+  `.github/tool-pins.env`, read through `scripts/tool-pins.sh`, and run with
+  `docker run`; `tool-pins.yml` proposes their bumps. Semgrep used to be the
+  job's `container:`, which cannot read a file. Its SARIF now comes out on
+  stdout and is written by the runner, so nothing in the workspace is owned by
+  the container's user.
 - Trivy is **not** here. It lives in `ci.yml`'s `scan` job so it scans the exact
   image that ships; when it was here it built its own image, so the scanned image
   was never the published one.
@@ -287,29 +294,20 @@ notifies nobody), and closed with "All clear" when the list is empty.
 
 It reports:
 
-- an update PR — Dependabot's or `maintenance/lockfile`, from this repository,
+- an update PR — Dependabot's, `maintenance/lockfile` or `maintenance/tool-pins`,
+  from this repository,
   not a fork — open longer than ten days, and a release PR into `main` or the
   housekeeping PR a release opens into `dev` open longer than two;
 - the newest push or dispatch run of `ci.yml` or `security.yml` on `dev` or
   `main` that is not green (a cancelled one was superseded and does not count);
 - the newest run of `advisories.yml`, `image-scan.yml`,
-  `lockfile-maintenance.yml`, `dev-catchup.yml`, `release.yml` or
+  `lockfile-maintenance.yml`, `tool-pins.yml`, `dev-catchup.yml`, `release.yml` or
   `release-dispatch.yml` failed;
 - a workflow GitHub disabled for inactivity — it does that to schedules in a
   public repository after 60 days without activity. One disabled by hand is
   not reported;
 - a suppression in `deny.toml` or `.trivyignore.yaml` on `dev` expiring within
   21 days;
-- a tool pin Dependabot cannot see that is behind: the `cargo-llvm-cov`
-  version in `ci.yml` and `release.yml` and the actionlint image in
-  `security.yml`, each against its newest stable release that has been out
-  for a week; the Semgrep image against the digest its `latest` tag points
-  to, since Semgrep promotes to `latest` only after a release has settled.
-  Also reported: a `cargo-llvm-cov` install line and cache key that disagree,
-  and a pin the script can no longer find in a file it read — otherwise a
-  reworded pin would quietly stop being checked. The releases come from
-  crates.io, GitHub and Docker Hub; if one cannot be reached, the run log
-  warns and the pin is checked the next day.
 
 Until 2026-12 the only signal was a mail per failed scheduled run, to whoever
 last edited its cron line: `advisories.yml` was red 24 days running,
@@ -502,6 +500,45 @@ Three more make the merge, daily:
   update. It is this job's alone; do not push to it by hand.
 - `cargo update` resolves and writes the lockfile; it compiles nothing and runs
   no build script, so no crate's code runs in the job that holds the token.
+
+## `tool-pins.yml` — the tools Dependabot cannot see
+
+**Runs** Wednesdays and manually. Dependabot reads `uses:` lines and Dockerfile
+`FROM`s, not a `cargo install --version`, a `docker run` image or a
+`container:` image. Those three pins — `cargo-llvm-cov`, the actionlint image,
+the Semgrep image — therefore live in `.github/tool-pins.env`, and every job
+that needs one reads it through `scripts/tool-pins.sh get <NAME>`, which fails
+the job on a missing or malformed value.
+
+- **`look`** checks out `dev` without a credential and runs
+  `scripts/tool-pins.sh update`: `cargo-llvm-cov` and actionlint move to their
+  newest stable release that has been out for a week, Semgrep to the version
+  its `latest` tag points to. Images get the digest of their multi-arch index.
+  No environment; the token reads this repository and public release lists.
+- **`propose`** takes the `maintenance` environment, commits the file through
+  the Git database API (signed by GitHub, like the lockfile PR), and opens or
+  refreshes the PR from `maintenance/tool-pins`. If the open PR already holds
+  exactly that file, it leaves it alone.
+
+**Gotchas**
+
+- **Why a file, not the workflows.** An app may only change
+  `.github/workflows/` with the Workflows permission, which the maintenance
+  app deliberately lacks ([`ci-cd.md`](ci-cd.md)). The pins moved out of the
+  workflows instead of the app gaining a right.
+- **Never merged by itself.** The tools run in CI as third-party code, Semgrep
+  with the right to upload to the Security tab — the same class as a
+  third-party action. Read the release notes for anything a job parses
+  (`scripts/test-report.sh` reads `cargo-llvm-cov`'s coverage table), then
+  merge.
+- The answers of crates.io, GitHub and Docker Hub are untrusted: only a value
+  matching a strict version, digest or date pattern is used, and a pin only
+  ever moves forward. A failed lookup leaves the pin and warns in the run log.
+- `release.yml`'s test report reads the pin from the tag it builds. A tag from
+  before the file existed has none, so re-running such a release needs the old
+  pin by hand.
+- The watchdog reports the PR when it stays open longer than ten days, and the
+  workflow when its newest run failed.
 
 ## `release.yml` — Release, SBOM, and next-cycle prep
 

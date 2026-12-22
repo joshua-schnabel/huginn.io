@@ -294,16 +294,23 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # Cache the cargo-llvm-cov binary (pinned) so it is compiled from source
       # once, not every run. (cargo-deny is intentionally left uncached/latest —
-      # a security tool should keep picking up new advisory classes.)
+      # a security tool should keep picking up new advisory classes.) The
+      # version comes from .github/tool-pins.env, where tool-pins.yml moves it;
+      # it is the cache key too, so a bump cannot restore the old binary.
+      - name: Read the cargo-llvm-cov pin
+        id: pin
+        run: echo "llvm-cov=$(bash scripts/tool-pins.sh get CARGO_LLVM_COV)" >> "$GITHUB_OUTPUT"
       - name: Cache cargo-llvm-cov
         id: cache-llvm-cov
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-llvm-cov
-          key: cargo-llvm-cov-${{ runner.os }}-0.8.7
+          key: cargo-llvm-cov-${{ runner.os }}-${{ steps.pin.outputs.llvm-cov }}
       - name: Install cargo-llvm-cov
         if: steps.cache-llvm-cov.outputs.cache-hit != 'true'
-        run: cargo install cargo-llvm-cov --version 0.8.7 --locked
+        env:
+          VERSION: ${{ steps.pin.outputs.llvm-cov }}
+        run: cargo install cargo-llvm-cov --version "$VERSION" --locked
       - name: Run coverage
         run: cargo llvm-cov --all --lcov --output-path lcov.info --fail-under-lines 80
       - name: Upload LCOV report
