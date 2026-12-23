@@ -152,7 +152,10 @@ jobs:
           N="${MA}.${MI}.${PA}"
           echo "Base $BASE + $BUMP -> $N"
 
-          if [ -n "$(git ls-remote --tags origin "refs/tags/v${N}")" ]; then
+          # Assigned first: a failed ls-remote inside the test would read as
+          # "no such tag".
+          remote=$(git ls-remote --tags origin "refs/tags/v${N}")
+          if [ -n "$remote" ]; then
             echo "::error::tag v${N} already exists"; exit 1
           fi
 

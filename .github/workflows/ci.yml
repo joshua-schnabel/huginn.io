@@ -408,7 +408,10 @@ jobs:
             exit 1
           fi
 
-          LAST=$(git tag -l 'v*' --sort=-v:refname | head -1 | sed 's/^v//')
+          # Listed first, as its own command: inside a pipe a failed `git tag`
+          # would read as "no tag yet" and skip the successor check.
+          TAGS=$(git tag -l 'v*' --sort=-v:refname)
+          LAST=$(sed -n '1{s/^v//;p;}' <<< "$TAGS")
           if [ -z "$LAST" ]; then
             echo "No existing v* tag — treating $NEW as the first release."
             exit 0
@@ -976,7 +979,10 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          if [ -n "$(git ls-remote --tags origin "refs/tags/v${VERSION}")" ]; then
+          # Assigned first: a failed ls-remote inside the test would read as
+          # "no such tag" instead of failing the step.
+          remote=$(git ls-remote --tags origin "refs/tags/v${VERSION}")
+          if [ -n "$remote" ]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
             echo "Tag v${VERSION} already exists — skipping tag creation"
           else
