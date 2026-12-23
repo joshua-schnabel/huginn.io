@@ -518,15 +518,6 @@ jobs:
           # No credential here: the push uses the app token minted below.
           persist-credentials: false
 
-      # ── Commit signing ────────────────────────────────────────────────────
-      # `dev` and `main` both carry a `required_signatures` rule; an unsigned
-      # commit opens a PR whose checks go green and whose merge button stays
-      # blocked with nothing failing (v0.2.1). The back-merge and the
-      # housekeeping commit are made locally, unsigned, under a placeholder
-      # identity, and scripts/push-signed.sh recreates both through the Git
-      # database API — the merge with both parents — where GitHub signs them
-      # as the release app. Until 2026-12 they were signed with a GPG key
-      # registered on the maintainer's account.
       # A historical dispatch can repair its Release, but must never stamp
       # the current dev workspace with the historical version.
       - name: Check whether this release still heads main
@@ -539,9 +530,18 @@ jobs:
           if [ "$released" = "$main" ]; then
             echo "current=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Skipping housekeeping for a historical release."
+            echo "::notice::Skipping housekeeping: ${TAG} is not the tip of main, so dev is not reopened for it."
           fi
 
+      # ── Commit signing ────────────────────────────────────────────────────
+      # `dev` and `main` both carry a `required_signatures` rule; an unsigned
+      # commit opens a PR whose checks go green and whose merge button stays
+      # blocked with nothing failing (v0.2.1). The back-merge and the
+      # housekeeping commit are made locally, unsigned, under a placeholder
+      # identity, and scripts/push-signed.sh recreates both through the Git
+      # database API — the merge with both parents — where GitHub signs them
+      # as the release app. Until 2026-12 they were signed with a GPG key
+      # registered on the maintainer's account.
       - name: Set a local commit identity
         if: steps.current.outputs.current == 'true'
         run: |
