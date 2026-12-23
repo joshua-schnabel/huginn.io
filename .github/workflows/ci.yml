@@ -1095,6 +1095,9 @@ jobs:
           # rather than through argv, where every process on the runner can read
           # them out of /proc for the length of the copy.
           REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth.json
+        # `shell: bash` for pipefail: without it a failed `jq` runs the loop
+        # zero times and the mirror is skipped with the step green.
+        shell: bash
         run: |
           trap 'rm -f "$REGISTRY_AUTH_FILE"' EXIT
           printenv DHTOKEN    | skopeo login --username "$DHUSER"    --password-stdin docker.io

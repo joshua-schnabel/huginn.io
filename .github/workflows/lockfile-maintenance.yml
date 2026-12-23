@@ -278,8 +278,11 @@ jobs:
     outputs:
       sha: ${{ steps.age.outputs.sha }}
     steps:
+      # `shell: bash` for pipefail: without it a failed `gh pr list` hands
+      # `jq` nothing, `pr` comes out empty, and the day is skipped green.
       - name: Find the open proposal and its age
         id: age
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
