@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Finishing an older release by hand no longer touches `dev`.** `release.yml`'s dispatch entry point for an existing tag also opened the housekeeping PR, which would have stamped `dev` with the older version and reopened the changelog under it. Only the tag at the tip of `main` now gets housekeeping; an older tag only completes its Release. The release jobs check out `refs/tags/<tag>` explicitly.
+- **A Docker update with a `FROM` flag could be auto-merged as a patch.** The classifier read the second field of a `FROM` line, which is the flag when one is present, so a major base-image bump behind `--platform=…` read as a patch. Only complete `FROM <image>@sha256:<digest> [AS <stage>]` lines are compared now, a changed stage name needs review, and auto-merge is requested only for the commit that was classified.
+- **The Docker Hub password no longer appears in a process argument** during the staging-tag cleanup: `jq` reads it from the environment instead of `--arg`, and the session token is checked before it goes into a curl configuration.
+- **A final release after its release candidate is no longer refused.** `sort -V` places `1.2.0` before `1.2.0-rc.1`. The version gate, the release dispatch and the automatic-release check now share `scripts/release-version.py`, which orders by SemVer precedence, ignores build metadata, and refuses a version too long for the image tag.
+
 ## [1.1.10] - 2026-12-23
 
 ### Fixed
