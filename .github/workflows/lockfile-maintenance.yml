@@ -104,7 +104,13 @@ jobs:
       # Resolution only: `cargo update` reads the index and writes Cargo.lock.
       # It compiles nothing and runs no build script, so no crate's code
       # executes in this job.
+      #
+      # `shell: bash` for the pipefail it brings. The default `bash -e` takes
+      # the exit status of `tee`, so a failed resolution would leave this step
+      # green and the next one would report "nothing to propose" — a lockfile
+      # that silently stops moving, with no red run for the watchdog to see.
       - name: cargo update, held to the MSRV floor
+        shell: bash
         env:
           CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
         run: cargo update 2>&1 | tee "$RUNNER_TEMP/update.log"
