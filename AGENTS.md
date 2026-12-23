@@ -117,7 +117,7 @@ cargo fmt --all -- --check                                   # format
 cargo clippy --workspace --all-targets --all-features -- -D warnings -W deprecated
 cargo test --workspace --locked
 cargo deny check                                             # advisories, licences, bans, sources
-cargo llvm-cov --all --lcov --output-path lcov.info --fail-under-lines 80
+cargo cov-ci                                                 # coverage, with the floor --fail-under-lines sets
 cargo build --release --locked
 ```
 
@@ -258,7 +258,8 @@ back.
 - **Testing:** unit tests inline in `#[cfg(test)]`; cross-crate and whole-binary
   behaviour in `huginn/tests/`. Never hit a real external service — use
   `wiremock`. **Don't sleep — poll.** Tests touching the environment must be
-  serialised. ≥ 80 % workspace line coverage.
+  serialised. Workspace line coverage stays at or above the floor that
+  `--fail-under-lines` sets in `ci.yml` and `.cargo/config.toml`.
   [`docs/testing.md`](docs/testing.md)
 
 ---

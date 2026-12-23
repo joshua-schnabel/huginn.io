@@ -53,10 +53,12 @@ the process.
 
 ## Coverage
 
-**CI enforces ≥ 80 % *line* coverage across the workspace, in aggregate**:
+**CI enforces a floor on *line* coverage across the workspace, in aggregate** —
+the number is the `--fail-under-lines` value in `ci.yml`'s coverage job and in
+the `cov-ci` alias in `.cargo/config.toml`, which must agree:
 
 ```bash
-cargo llvm-cov --all --lcov --output-path lcov.info --fail-under-lines 80
+cargo cov-ci
 ```
 
 Know what that does and does not buy you:
@@ -66,7 +68,7 @@ Know what that does and does not buy you:
 - It counts **lines**, not regions. Branches inside a covered line are not
   distinguished.
 - `cargo-llvm-cov`'s `--fail-under-*` flags are global; a genuine per-file gate
-  would need a separate tool. Until then, treat 80 % as a floor against
+  would need a separate tool. Until then, treat the floor as a guard against
   collapse, not as evidence any given file is tested.
 
 To see where the gaps actually are:

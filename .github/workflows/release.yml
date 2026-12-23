@@ -235,8 +235,10 @@ jobs:
         run: |
           # `%(contents)` is the annotated tag's whole message; the digest sits
           # on its own `image-digest: sha256:…` line (see ci.yml).
-          RECORDED="$(git tag -l --format='%(contents)' "$TAG" \
-            | sed -n 's/^image-digest: *//p' | head -1)"
+          # Read first, as its own command: inside the pipe a failed `git tag`
+          # would read as "no digest recorded".
+          MESSAGE="$(git tag -l --format='%(contents)' "$TAG")"
+          RECORDED="$(sed -n 's/^image-digest: *//p' <<< "$MESSAGE" | sed -n 1p)"
 
           # What the registry says the version tag points at right now. Retried:
           # the manifest is pushed moments before the tag, and registry

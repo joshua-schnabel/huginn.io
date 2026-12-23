@@ -16,7 +16,9 @@
 #   - the newest push or dispatch run of CI or Security on `dev` or `main` not
 #     green
 #   - the newest run of a scheduled or release workflow failed — among them
-#     advisories.yml (an advisory without a fix), image-scan.yml, release.yml
+#     advisories.yml (an advisory without a fix), image-scan.yml, release.yml —
+#     and the newest run of the weekly lockfile update, which the daily
+#     cooldown run of the same workflow would otherwise hide
 #   - a release PR into `main`, or the housekeeping PR a release opens into
 #     `dev`, open longer than two days
 #   - a workflow GitHub disabled for inactivity, which it does to schedules in
@@ -125,6 +127,35 @@ for workflow in advisories.yml image-scan.yml lockfile-maintenance.yml tool-pins
         esac
       done
 done
+
+# A workflow with two schedules hides one behind the other. On Mondays the
+# lockfile update runs at 04:41 and the daily cooldown run at 06:17, so a
+# failed update is no longer the newest run when this script looks at 07:37 —
+# the cooldown run is green, and the lockfile stops moving without a report.
+# So for that workflow the newest run in which the update job actually ran
+# counts too. Jobs are read per run, newest first, until one did not skip.
+newest_job() {
+  local workflow=$1 job=$2 ids id conclusion
+  grep -qxF ".github/workflows/$workflow" "$work/workflows" || return 0
+  ids=$(gh run list --repo "$repo" --workflow "$workflow" --limit 20 \
+          --json databaseId,status --jq '.[] | select(.status == "completed") | .databaseId')
+  for id in $ids; do
+    conclusion=$(gh api "repos/$repo/actions/runs/$id/jobs" \
+                   --jq ".jobs[] | select(.name == \"$job\") | .conclusion")
+    case $conclusion in
+      ''|skipped) continue ;;
+    esac
+    printf '%s\t%s\n' "$conclusion" "https://github.com/$repo/actions/runs/$id"
+    return 0
+  done
+}
+newest_job lockfile-maintenance.yml "cargo update" \
+  | while IFS=$'\t' read -r conclusion url; do
+      case $conclusion in
+        failure|timed_out|startup_failure)
+          add "failed-lockfile-update" "The weekly \`cargo update\` in \`lockfile-maintenance.yml\` failed — [run]($url)." ;;
+      esac
+    done
 
 # ── Workflows GitHub switched off ───────────────────────────────────────────
 # For inactivity only: a workflow disabled by hand was disabled on purpose.

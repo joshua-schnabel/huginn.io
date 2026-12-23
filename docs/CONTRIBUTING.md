@@ -67,7 +67,7 @@ Full testing guide (TDD workflow, coverage requirements, naming): **[testing.md]
 
 | Workflow | Trigger | What it checks |
 |---|---|---|
-| `ci.yml` | every PR · push → `dev`, `main`, `v*` tags | fmt · clippy · tests (stable + beta canary) · cargo-deny · coverage ≥ 80 % (workspace lines) · image build · Trivy · system integration · **then** publish |
+| `ci.yml` | every PR · push → `dev`, `main` | fmt · clippy · tests (stable + beta canary) · cargo-deny · coverage floor (`--fail-under-lines`, workspace lines) · image build · Trivy · system integration · **then** publish |
 | `security.yml` | every PR · every push | ShellCheck · actionlint · Semgrep SAST |
 
 Trivy lives in `ci.yml`, not in `security.yml`: it scans the exact image tarball

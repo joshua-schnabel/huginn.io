@@ -84,7 +84,7 @@ must not (they are the required checks). `needs` orders everything.
    check green. Red is a decision, not a defect: pin the dependency back with
    `cargo update -p <crate> --precise <version>`, or raise the floor, which
    `versioning.md` allows in a minor release.
-5. **`coverage`** — `cargo llvm-cov --fail-under-lines 80`, **workspace-aggregate
+5. **`coverage`** — `cargo llvm-cov --fail-under-lines <floor>`, **workspace-aggregate
    line** coverage, not per-file and not regions. Uploads `lcov.info` and writes
    the percentage into the job summary, computed from the file's `LF`/`LH`
    records. The `cargo-llvm-cov` binary is pinned in `.github/tool-pins.env`
