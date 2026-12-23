@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.10] - 2026-12-23
+
 ### Fixed
 
 - **The weekly automatic-release check no longer risks failing on a long tag list.** It took the newest tag with `| head -1` under pipefail; once the tag list outgrows the pipe buffer, `head` exiting early kills `git` with SIGPIPE and the check fails although nothing is wrong. It now reads the first line with `sed -n 1p`, the same fix `release-dispatch.yml` already carries. In the same class: the version gate in `ci.yml` and the tag checks in `ci.yml` and `release-dispatch.yml` no longer read a failed `git tag` or `git ls-remote` as "no tag", and the SemVer checks in `set-workspace-version.sh` and `changelog-version.sh` test the whole value, so a version with a line break no longer passes because one of its lines is valid.
@@ -341,7 +343,8 @@ Fixes the tail of the release path. huginn's own code is untouched — the image
 - Documentation: `README.md`, `docs/getting-started.md`, `docs/configuration.md`, `docs/influxdb.md`, `docs/security.md`, `docs/troubleshooting.md`
 - `CONTRIBUTING.md` with branching workflow, PR process, Conventional Commits, release process
 
-[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.9...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.10...HEAD
+[1.1.10]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.10
 [1.1.9]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.9
 [1.1.8]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.8
 [1.1.7]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.7
