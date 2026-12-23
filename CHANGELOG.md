@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.11] - 2026-12-23
+
 ### Fixed
 
 - **The watchdog now reports a failed weekly lockfile update.** It looked only at the newest run of `lockfile-maintenance.yml`, and on Mondays the green daily cooldown run at 06:17 replaced a red update from 04:41 before the watchdog looked at 07:37 — the lockfile could stop moving without a report. It now also checks the newest run in which the `cargo update` job actually ran, with that run's conclusion, so a failed proposal after the update counts too.
@@ -356,7 +358,8 @@ Fixes the tail of the release path. huginn's own code is untouched — the image
 - Documentation: `README.md`, `docs/getting-started.md`, `docs/configuration.md`, `docs/influxdb.md`, `docs/security.md`, `docs/troubleshooting.md`
 - `CONTRIBUTING.md` with branching workflow, PR process, Conventional Commits, release process
 
-[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.10...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.11...HEAD
+[1.1.11]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.11
 [1.1.10]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.10
 [1.1.9]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.9
 [1.1.8]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.8
