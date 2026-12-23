@@ -24,7 +24,8 @@ Run the **Release (dispatch)** workflow and pick the bump type — that's it.
    token, because the key is not there.
 
 The workflow (owner-only) then:
-- computes the next version from the last release (`patch` `0.1.0 → 0.1.1`,
+- bumps the higher of the top changelog version and the highest release tag
+  by SemVer precedence (`patch` `0.1.0 → 0.1.1`,
   `minor` `→ 0.2.0`, `major` `→ 1.0.0`),
 - stamps `## [Unreleased]` in `CHANGELOG.md` as `## [X.Y.Z] - <today>`, updates
   the links, and bumps `Cargo.toml`,
@@ -80,8 +81,9 @@ heading, keeping the accumulated entries under it:
 Get that change onto `dev` the normal way (a `feature/*` or `chore/*` PR, or as
 part of the release PR itself). The version **must** be:
 
-- **valid SemVer**,
-- **strictly greater** than the latest `vX.Y.Z` git tag, and
+- **valid SemVer** without build metadata, short enough for the image tag
+  including its `-dev` suffix (128 characters total),
+- **strictly greater** than every release tag by SemVer precedence, and
 - **equal to `[workspace.package].version` in `Cargo.toml`** — the image is
   tagged from the changelog, the binary reports the manifest, and a release that
   stamps one without the other ships an image whose `--version` contradicts its
@@ -95,7 +97,7 @@ gh pr create --base main --head dev --title "release: v0.2.0"
 ```
 
 The **version gate** runs on this PR and **blocks the merge** if the version is
-invalid or not greater than the last tag — so a typo or a forgotten bump fails
+invalid or not greater than all release tags — so a typo or a forgotten bump fails
 here, before anything ships. All the usual gates (fmt, clippy, tests,
 cargo-deny, coverage, Trivy, integration) run too.
 
@@ -125,7 +127,7 @@ release.yml
       │    • notes: CHANGELOG section + container-image pull commands and
       │      manifest digest + test summary
       │    • attaches test-report.md and huginn-0.2.0.cdx.json (SBOM)
-      └─ opens a PR into dev that:
+      └─ if the tag still heads main, opens a PR into dev that:
            • reopens a fresh ## [Unreleased]
            • fixes the compare links
            • bumps the workspace version (Cargo.toml AND Cargo.lock) to 0.2.0
@@ -138,7 +140,8 @@ release.yml
   SBOM did not describe.
 - `0.x` versions and any pre-release (`-rc.1`, `-beta`, …) are flagged as a
   **pre-release** on GitHub.
-- The dev housekeeping PR **auto-merges** once its checks pass.
+- Only the tag at the tip of `main` can start housekeeping. The resulting
+  PR into `dev` **auto-merges** once its checks pass.
 - **If `prepare-dev` fails, the release itself is complete** — only the
   back-merge into `dev` is outstanding, and the job's error says whether it was
   a conflict. Do it by hand, the same way: branch from `dev` with a `chore/`
@@ -199,14 +202,12 @@ gh pr list --base dev --search "prepare next cycle"
   either by hand.
 - **First release ever:** with no existing tag, the gate only checks that the
   version is valid SemVer (there's nothing to be "greater than").
-- **A `main` push without a version bump** is safe: the tag already exists, so
-  the tag/release steps are skipped (idempotent). Nothing breaks; nothing new is
-  released.
-- **Re-running a release** (re-run of a `main` push) is safe for the same reason.
+- Once the tag exists, a full rerun of the same `main` push fails the
+  strict successor check. Use the release workflow to finish publication.
 
 - **A partial release can be finished, not re-cut.** `release.yml` has a
-  `workflow_dispatch` entry point taking an existing tag; it does the same work
-  the tag push would have done and creates nothing twice. That is the way back
+  `workflow_dispatch` entry point taking an existing tag. Historical tags can
+  finish publication without changing `dev`. That is the way back
   in when the tag was pushed by `GITHUB_TOKEN` (which starts no workflow) or when
   a run failed halfway. See [`ci-cd.md`](ci-cd.md#driving-releaseyml-by-hand).
 

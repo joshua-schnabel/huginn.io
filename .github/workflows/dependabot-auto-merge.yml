@@ -180,6 +180,9 @@ jobs:
             [[ $n =~ $re ]] || { echo 2; return; }
             if [ "$o1" = "${BASH_REMATCH[1]}" ] && [ "$os" = "${BASH_REMATCH[3]}" ]; then echo 1; else echo 2; fi
           }
+          # Only an unambiguous image in field two is eligible. A flag
+          # such as --platform would hide the actual image from rank().
+          # Leave flagged instructions for manual review.
           type=major
           mapfile -t old < <(grep -E '^-FROM ' <<< "$diff" | awk '{print $2}')
           mapfile -t new < <(grep -E '^\+FROM ' <<< "$diff" | awk '{print $2}')
@@ -189,6 +192,10 @@ jobs:
           if [ "$files" = Dockerfile ] && [ "$others" = 0 ] && [ "${#old[@]}" -gt 0 ] && [ "${#old[@]}" -eq "${#new[@]}" ]; then
             worst=0
             for i in "${!old[@]}"; do
+              if [[ ${old[$i]} == -* || ${new[$i]} == -* ]]; then
+                worst=2
+                break
+              fi
               read -r on ot <<< "$(ref "${old[$i]}")"
               read -r nn nt <<< "$(ref "${new[$i]}")"
               if [ "$on" != "$nn" ]; then r=2; else r=$(rank "$ot" "$nt"); fi
@@ -227,7 +234,8 @@ jobs:
            steps.actions.outputs.github-owned == 'true') &&
           contains(fromJSON('["version-update:semver-patch","version-update:semver-minor"]'),
                    steps.docker.outputs.update-type || steps.meta.outputs.update-type)
-        run: gh pr merge --auto --squash "$PR_URL"
+        run: gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
         env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

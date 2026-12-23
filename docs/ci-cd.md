@@ -176,9 +176,9 @@ noticing.
 
 **Credentials go through stdin or a file, never argv.** `/proc/<pid>/cmdline` is
 readable by every process on the runner. `skopeo login --password-stdin` with
-`REGISTRY_AUTH_FILE` replaces `--dest-creds`; `jq -n --arg` piped into
-`curl --data @-` replaces `-d "{…$TOKEN…}"`; `curl -K -` replaces
-`-H "Authorization: …"`.
+`REGISTRY_AUTH_FILE` replaces `--dest-creds`. For staging cleanup, `jq` reads
+the token directly from the step environment and pipes JSON to `curl --data @-`.
+The session token goes to `curl -K -` after a format check.
 
 **Permissions are least-privilege per job.** The default is `contents: read`.
 `publish` needs `packages: write` for the ghcr mirror and nothing beyond read on
@@ -318,14 +318,14 @@ The full runbook, both paths, is [`releasing.md`](releasing.md). The shape:
 
 1. The version comes from `CHANGELOG.md`. The **version gate** enforces valid
    SemVer, agreement with `Cargo.toml`'s workspace version, and strictly greater
-   than the last `v*` tag, on any PR whose base is `main`.
+   than every `v*` tag by SemVer precedence on PRs into `main` and pushes to it.
 2. Merging into `main` publishes the image and creates the tag `vX.Y.Z` — no new
    bytes, only tags on already-scanned digests. The tag is annotated with the
    manifest digest.
 3. The tag push starts `release.yml` — and **only** `release.yml`; `ci.yml`
    ignores tags, so nothing rebuilds. It verifies the recorded digest against the
-   registry, then creates the GitHub Release, SBOM, test report, and an
-   auto-merging housekeeping PR into `dev`.
+   registry, then creates the GitHub Release, SBOM and test report. Only a tag
+   at the tip of `main` gets an auto-merging housekeeping PR into `dev`.
 
 **Never hand-push a `v*` tag.** The pipeline creates them after every gate.
 
@@ -349,9 +349,9 @@ by hand (below).
 ### Driving `release.yml` by hand
 
 `release.yml` has a `workflow_dispatch` entry point taking an existing tag. It
-does the same work the tag push would have done and creates nothing twice:
-`gh release view` makes creation idempotent, uploads use `--clobber`, and every
-step reads the tag rather than the branch the button was pressed on.
+can finish an older Release without changing `dev`. The publication steps
+read the tag, use `gh release view` to avoid duplicate releases and upload
+assets with `--clobber` while the release is still a draft.
 
 ## Repository settings — maintainer, by hand
 
