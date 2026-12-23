@@ -84,7 +84,7 @@ must not (they are the required checks). `needs` orders everything.
    check green. Red is a decision, not a defect: pin the dependency back with
    `cargo update -p <crate> --precise <version>`, or raise the floor, which
    `versioning.md` allows in a minor release.
-5. **`coverage`** — `cargo llvm-cov --fail-under-lines 80`, **workspace-aggregate
+5. **`coverage`** — `cargo llvm-cov --fail-under-lines <floor>`, **workspace-aggregate
    line** coverage, not per-file and not regions. Uploads `lcov.info` and writes
    the percentage into the job summary, computed from the file's `LF`/`LH`
    records. The `cargo-llvm-cov` binary is pinned in `.github/tool-pins.env`
@@ -96,7 +96,9 @@ must not (they are the required checks). `needs` orders everything.
    critical path, part of it spent on the beta leg, which cannot block anything.
 6. **`version-gate`** — the top `CHANGELOG.md` version must be valid SemVer,
    must match `[workspace.package].version` in `Cargo.toml`, and must be
-   strictly greater than the last `v*` tag. Enforces **only** in a release
+   strictly greater than every `v*` tag by SemVer precedence. The gate and
+   both release paths use `scripts/release-version.py`. New versions must also
+   fit the registry tag format, including the `-dev` suffix. The gate applies in a release
    context (a PR whose base is `main`, or a push to `main`) and is a no-op pass
    otherwise. It must always *run* rather than skip: `source-gate` counts
    anything that is not `success` as a failure, so a skip here would fail the
@@ -302,7 +304,9 @@ It reports:
   `main` that is not green (a cancelled one was superseded and does not count);
 - the newest run of `advisories.yml`, `image-scan.yml`,
   `lockfile-maintenance.yml`, `tool-pins.yml`, `dev-catchup.yml`, `release.yml` or
-  `release-dispatch.yml` failed;
+  `release-dispatch.yml` failed, and the newest run of `lockfile-maintenance.yml`
+  in which the weekly `cargo update` ran — otherwise the green daily cooldown run
+  hides a failed Monday update or proposal;
 - a workflow GitHub disabled for inactivity — it does that to schedules in a
   public repository after 60 days without activity. One disabled by hand is
   not reported;
@@ -389,7 +393,9 @@ the step that token.
   the digest changed is a patch (a rebuilt base); same image, same first number
   and same suffix (`-slim`) is a minor; anything else — another image name such
   as a new Debian release, another suffix, a file besides the Dockerfile, a line
-  that does not parse — is left for review.
+  that does not parse — is left for review. Both `FROM` instructions must have a
+  SHA-256 digest, the same optional stage name and no flags. Auto-merge is
+  requested only for the commit that triggered the check.
 - **GitHub's own actions** (`actions/*`, `github/*`) are auto-merged like crates,
   when every name in `fetch-metadata`'s `dependency-names` is one of them.
   `dependabot.yml` groups them apart from the rest, monthly. Decided on
@@ -570,7 +576,9 @@ via `workflow_dispatch` with an existing tag.
    immutable releases never see an upload after publishing. A re-run refreshes
    a leftover draft and leaves a published Release alone. Its only actions are
    `actions/checkout` and `actions/download-artifact`.
-5. **`prepare-dev`** — merges `main` back into `dev` and opens an
+5. **`prepare-dev`** — skips historical tags before minting the app token.
+   If the tag still points to the tip of `main`, the job merges `main` back
+   into `dev` and opens an
    **auto-merging PR into `dev`** (merge commit, for the ancestry) that reopens
    a fresh `## [Unreleased]` through `scripts/reopen-changelog.sh`, repoints the
    compare links, and bumps the workspace version through

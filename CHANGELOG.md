@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.11] - 2026-12-23
+
+### Fixed
+
+- **The watchdog now reports a failed weekly lockfile update.** It looked only at the newest run of `lockfile-maintenance.yml`, and on Mondays the green daily cooldown run at 06:17 replaced a red update from 04:41 before the watchdog looked at 07:37 — the lockfile could stop moving without a report. It now also checks the newest run in which the `cargo update` job actually ran, with that run's conclusion, so a failed proposal after the update counts too.
+- **Three more places no longer read a failed command as an empty answer:** the base commit in `lockfile-maintenance.yml` and `tool-pins.yml` is assigned before it is written to the step output, and `release.yml` reads the tag message before parsing the recorded digest out of it.
+- **Finishing an older release by hand no longer touches `dev`.** `release.yml`'s dispatch entry point for an existing tag also opened the housekeeping PR, which would have stamped `dev` with the older version and reopened the changelog under it. Only the tag at the tip of `main` now gets housekeeping; an older tag only completes its Release. The release jobs check out `refs/tags/<tag>` explicitly.
+- **A Docker update with a `FROM` flag could be auto-merged as a patch.** The classifier read the second field of a `FROM` line, which is the flag when one is present, so a major base-image bump behind `--platform=…` read as a patch. Only complete `FROM <image>@sha256:<digest> [AS <stage>]` lines are compared now, a changed stage name needs review, and auto-merge is requested only for the commit that was classified.
+- **The Docker Hub password no longer appears in a process argument** during the staging-tag cleanup: `jq` reads it from the environment instead of `--arg`, and the session token is checked before it goes into a curl configuration.
+- **A final release after its release candidate is no longer refused.** `sort -V` places `1.2.0` before `1.2.0-rc.1`. The version gate, the release dispatch and the automatic-release check now share `scripts/release-version.py`, which orders by SemVer precedence, ignores build metadata, and refuses a version too long for the image tag.
+
+### Changed
+
+- **The coverage floor is named, not repeated.** Documents, the README badge, the coverage job's name, its job summary, the release test report and the alias comment no longer quote the number; they point to `--fail-under-lines` in `ci.yml` and the `cov-ci` alias, which stay the one place it is set. The Dockerfile comment names `rust-version` instead of repeating it, and the pipeline profile records the standard commit it was last audited against.
+
 ## [1.1.10] - 2026-12-23
 
 ### Fixed
@@ -341,7 +356,8 @@ Fixes the tail of the release path. huginn's own code is untouched — the image
 - Documentation: `README.md`, `docs/getting-started.md`, `docs/configuration.md`, `docs/influxdb.md`, `docs/security.md`, `docs/troubleshooting.md`
 - `CONTRIBUTING.md` with branching workflow, PR process, Conventional Commits, release process
 
-[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.10...HEAD
+[Unreleased]: https://github.com/joshua-schnabel/huginn.io/compare/v1.1.11...HEAD
+[1.1.11]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.11
 [1.1.10]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.10
 [1.1.9]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.9
 [1.1.8]: https://github.com/joshua-schnabel/huginn.io/releases/tag/v1.1.8

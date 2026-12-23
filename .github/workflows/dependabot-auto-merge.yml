@@ -180,21 +180,35 @@ jobs:
             [[ $n =~ $re ]] || { echo 2; return; }
             if [ "$o1" = "${BASH_REMATCH[1]}" ] && [ "$os" = "${BASH_REMATCH[3]}" ]; then echo 1; else echo 2; fi
           }
+          # Only compare complete pinned instructions. A flag can hide the
+          # image in field three, and changing a stage name changes the build.
+          from='^[-+]FROM +([a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9_][A-Za-z0-9_.-]*)?)@sha256:([0-9a-f]{64})( +AS +[A-Za-z0-9_.-]+)?$'
           type=major
-          mapfile -t old < <(grep -E '^-FROM ' <<< "$diff" | awk '{print $2}')
-          mapfile -t new < <(grep -E '^\+FROM ' <<< "$diff" | awk '{print $2}')
+          mapfile -t old < <(grep -E '^-FROM ' <<< "$diff")
+          mapfile -t new < <(grep -E '^\+FROM ' <<< "$diff")
           # Any changed line besides FROM makes it a review: commits someone
           # added to the branch are not Dependabot's bump.
           others=$(grep -E '^[-+]' <<< "$diff" | grep -vE '^(\+\+\+ b/|--- a/)' | grep -cvE '^[-+]FROM ' || true)
           if [ "$files" = Dockerfile ] && [ "$others" = 0 ] && [ "${#old[@]}" -gt 0 ] && [ "${#old[@]}" -eq "${#new[@]}" ]; then
             worst=0
             for i in "${!old[@]}"; do
-              read -r on ot <<< "$(ref "${old[$i]}")"
-              read -r nn nt <<< "$(ref "${new[$i]}")"
+              if ! [[ ${old[$i]} =~ $from ]]; then worst=2; break; fi
+              before=${BASH_REMATCH[1]}
+              digest=${BASH_REMATCH[3]}
+              stage=${BASH_REMATCH[4]}
+              if ! [[ ${new[$i]} =~ $from ]]; then worst=2; break; fi
+              after=${BASH_REMATCH[1]}
+              if [[ $stage != "${BASH_REMATCH[4]}" ||
+                    ( $before == "$after" && $digest == "${BASH_REMATCH[3]}" ) ]]; then
+                worst=2
+                break
+              fi
+              read -r on ot <<< "$(ref "$before")"
+              read -r nn nt <<< "$(ref "$after")"
               if [ "$on" != "$nn" ]; then r=2; else r=$(rank "$ot" "$nt"); fi
               # Not at the start of a line: a FROM token must not read as a
               # workflow command.
-              echo "rank $r: ${old[$i]%%@*} -> ${new[$i]%%@*}"
+              echo "rank $r: $before -> $after"
               [ "$r" -gt "$worst" ] && worst=$r
             done
             type=$(echo "patch minor major" | cut -d' ' -f$((worst + 1)))
@@ -227,7 +241,8 @@ jobs:
            steps.actions.outputs.github-owned == 'true') &&
           contains(fromJSON('["version-update:semver-patch","version-update:semver-minor"]'),
                    steps.docker.outputs.update-type || steps.meta.outputs.update-type)
-        run: gh pr merge --auto --squash "$PR_URL"
+        run: gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
         env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

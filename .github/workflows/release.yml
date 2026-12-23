@@ -12,7 +12,8 @@ name: Release
 #      (test-report, image) and only uploaded by github-release.
 #   2. prepare-dev    — open an auto-merging PR into dev that reopens a fresh
 #      ## [Unreleased] block, fixes the compare links, and bumps the workspace
-#      version. It never pushes to main or dev directly.
+#      version. Only the tag at the tip of main qualifies. It never pushes
+#      to main or dev directly.
 #
 # Tags are only ever created by ci.yml's tag job after every gate passed. A hand-pushed
 # tag would make a Release without those gates — so don't push v* tags by hand.
@@ -112,7 +113,7 @@ jobs:
       # release does not contain.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.resolve.outputs.tag }}
+          ref: refs/tags/${{ needs.resolve.outputs.tag }}
           persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
@@ -204,7 +205,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.resolve.outputs.tag }}
+          ref: refs/tags/${{ needs.resolve.outputs.tag }}
           persist-credentials: false
           fetch-depth: 0   # brings the annotated tag object, which holds the digest
 
@@ -235,8 +236,11 @@ jobs:
         run: |
           # `%(contents)` is the annotated tag's whole message; the digest sits
           # on its own `image-digest: sha256:…` line (see ci.yml).
-          RECORDED="$(git tag -l --format='%(contents)' "$TAG" \
-            | sed -n 's/^image-digest: *//p' | head -1)"
+          # Read first, as its own command, so a `git` error stops the step
+          # instead of reading as "no digest recorded". (A tag missing locally
+          # still reads that way; the checkout above fetches it.)
+          MESSAGE="$(git tag -l --format='%(contents)' "$TAG")"
+          RECORDED="$(sed -n 's/^image-digest: *//p' <<< "$MESSAGE" | sed -n 1p)"
 
           # What the registry says the version tag points at right now. Retried:
           # the manifest is pushed moments before the tag, and registry
@@ -334,7 +338,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.resolve.outputs.tag }}
+          ref: refs/tags/${{ needs.resolve.outputs.tag }}
           persist-credentials: false
           fetch-depth: 0   # needed to prove the tag is on main
 
@@ -517,6 +521,21 @@ jobs:
           # No credential here: the push uses the app token minted below.
           persist-credentials: false
 
+      # A historical dispatch can repair its Release, but must never stamp
+      # the current dev workspace with the historical version.
+      - name: Check whether this release still heads main
+        id: current
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          released=$(git rev-parse --verify "refs/tags/${TAG}^{commit}")
+          main=$(git rev-parse --verify refs/remotes/origin/main)
+          if [ "$released" = "$main" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipping housekeeping: ${TAG} is not the tip of main, so dev is not reopened for it."
+          fi
+
       # ── Commit signing ────────────────────────────────────────────────────
       # `dev` and `main` both carry a `required_signatures` rule; an unsigned
       # commit opens a PR whose checks go green and whose merge button stays
@@ -527,6 +546,7 @@ jobs:
       # as the release app. Until 2026-12 they were signed with a GPG key
       # registered on the maintainer's account.
       - name: Set a local commit identity
+        if: steps.current.outputs.current == 'true'
         run: |
           # Never published: push-signed.sh sends no author or committer, so
           # GitHub records the app. This only lets `git merge` and
@@ -541,6 +561,7 @@ jobs:
       # unlike GITHUB_TOKEN, makes the branch and the PR start ci.yml.
       # The action's post step revokes the token when the job ends.
       - name: Mint a one-hour app token
+        if: steps.current.outputs.current == 'true'
         id: app
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
@@ -551,6 +572,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Open housekeeping PR into dev
+        if: steps.current.outputs.current == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}

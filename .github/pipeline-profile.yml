@@ -6,7 +6,7 @@
 # secrets. The format is specified in pipeline-template's standard/profile.md.
 
 # The commit of pipeline-template this project was last audited against.
-standard: "af491ed"
+standard: "8c38971"
 
 image:
   name: "huginn"

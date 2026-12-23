@@ -8,7 +8,7 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/joshua-schnabel/huginn.io/ci.yml?branch=dev&label=CI&logo=github&logoColor=white)](https://github.com/joshua-schnabel/huginn.io/actions/workflows/ci.yml)
 [![Security](https://img.shields.io/github/actions/workflow/status/joshua-schnabel/huginn.io/security.yml?branch=dev&label=security&logo=github&logoColor=white)](https://github.com/joshua-schnabel/huginn.io/actions/workflows/security.yml)
-[![Coverage](https://img.shields.io/github/actions/workflow/status/joshua-schnabel/huginn.io/ci.yml?branch=dev&label=coverage%20%E2%89%A5%2080%25&logo=github&logoColor=white)](https://github.com/joshua-schnabel/huginn.io/actions/workflows/ci.yml)
+[![Coverage](https://img.shields.io/github/actions/workflow/status/joshua-schnabel/huginn.io/ci.yml?branch=dev&label=coverage%20gate&logo=github&logoColor=white)](https://github.com/joshua-schnabel/huginn.io/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/joshua-schnabel/huginn.io?logo=github&logoColor=white)](LICENSE)
 [![Issues](https://img.shields.io/github/issues/joshua-schnabel/huginn.io?logo=github&logoColor=white)](https://github.com/joshua-schnabel/huginn.io/issues)
 [![Last commit](https://img.shields.io/github/last-commit/joshua-schnabel/huginn.io/dev?label=last%20change&logo=github&logoColor=white)](https://github.com/joshua-schnabel/huginn.io/commits/dev)  
@@ -125,7 +125,7 @@ A Prometheus scrape config, with and without the API key, is in
 | **Output** | Coloured console, or structured JSON with `--output json` |
 | **Listeners** | Optional debug UI and Prometheus endpoint, gated separately |
 | **Container** | Distroless · nonroot · read-only root filesystem · all capabilities dropped |
-| **Gates** | Semgrep · Trivy · cargo-deny · shellcheck · actionlint · ≥ 80 % coverage |
+| **Gates** | Semgrep · Trivy · cargo-deny · shellcheck · actionlint · a coverage floor |
 
 **A probe never panics.** A failure becomes a result that says it failed, and is
 published like any other. A monitor that dies from what it is monitoring has
@@ -181,7 +181,7 @@ cargo t-all         # every test in the workspace
 cargo lint          # clippy, warnings are errors except deprecations
 cargo fmt-check     # formatting, as CI checks it
 cargo audit-all     # cargo-deny: advisories, licences, bans, sources
-cargo cov-ci        # coverage gate, >= 80 % workspace lines
+cargo cov-ci        # coverage gate: workspace lines, floor set by --fail-under-lines
 ```
 
 The system suite needs the stack:

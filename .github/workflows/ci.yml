@@ -106,6 +106,8 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Check release version ordering
+        run: python3 scripts/test-release-version.py
       - name: cargo fmt
         run: cargo fmt --all -- --check
       # Every warning fails, except a deprecation. A dependency update brings
@@ -270,7 +272,7 @@ jobs:
       - name: cargo check on the floor toolchain
         run: cargo check --workspace --all-targets --locked
 
-  # ── Source: Code coverage ≥ 80 % ──────────────────────────────────────────
+  # ── Source: Code coverage ──────────────────────────────────────────────────
   # Depends on `check`, not on `test`, so it runs *alongside* the two toolchain
   # legs instead of behind them. `cargo llvm-cov --all` runs the whole suite
   # itself, instrumented — waiting for `test` first never added confidence, it
@@ -279,7 +281,7 @@ jobs:
   # anything. The cost is a coverage run that is also spent on a red push;
   # `source-gate` still lists both jobs, so nothing stops blocking.
   coverage:
-    name: Source · Code Coverage (≥ 80%)
+    name: Source · Code Coverage
     runs-on: ubuntu-latest
     needs: check
     timeout-minutes: 20
@@ -345,7 +347,7 @@ jobs:
             /^LH:/ { hit   += $2 }
             END {
               if (found == 0) { print "No coverage data."; exit }
-              printf "## Coverage\n\n**%.2f %%** of %d workspace lines (gate: at least 80 %%)\n",
+              printf "## Coverage\n\n**%.2f %%** of %d workspace lines (gate: `--fail-under-lines` in `ci.yml`)\n",
                      hit * 100 / found, found
             }
           ' lcov.info >> "$GITHUB_STEP_SUMMARY"
@@ -410,26 +412,8 @@ jobs:
 
           # Listed first, as its own command: inside a pipe a failed `git tag`
           # would read as "no tag yet" and skip the successor check.
-          TAGS=$(git tag -l 'v*' --sort=-v:refname)
-          LAST=$(sed -n '1{s/^v//;p;}' <<< "$TAGS")
-          if [ -z "$LAST" ]; then
-            echo "No existing v* tag — treating $NEW as the first release."
-            exit 0
-          fi
-          echo "Last released version: $LAST"
-
-          if [ "$NEW" = "$LAST" ]; then
-            echo "::error::Version $NEW equals the last release — bump it before releasing"
-            exit 1
-          fi
-          # sort -V is not full SemVer pre-release precedence, but is correct for
-          # x.y.z and adequate for the 0.x / -rc versions used here.
-          HIGHEST=$(printf '%s\n%s\n' "$LAST" "$NEW" | sort -V | tail -1)
-          if [ "$HIGHEST" != "$NEW" ]; then
-            echo "::error::Version $NEW is not greater than the last release $LAST"
-            exit 1
-          fi
-          echo "OK: $NEW is a valid successor to $LAST"
+          TAGS=$(git tag -l 'v*')
+          python3 scripts/release-version.py --check "$NEW" <<< "$TAGS"
 
   # ── Build ONCE per arch → image.tar artifact ──────────────────────────────
   # One build per architecture on its own native runner (amd64 on ubuntu-latest,
@@ -1122,6 +1106,7 @@ jobs:
       # them by digest, so removing the tag only drops the pointer. Best-effort;
       # a failure here must not fail a release.
       - name: Remove staging tags
+        shell: bash
         continue-on-error: true
         env:
           REPO: ${{ vars.DOCKERHUB_USERNAME }}/huginn
@@ -1132,10 +1117,10 @@ jobs:
           # `-d "{...$TOKEN...}"` would put the token in /proc/<pid>/cmdline, and
           # would also break on any character JSON needs escaped. `--data @-`
           # keeps it in a pipe.
-          jwt="$(jq -n --arg u "$DHUSER" --arg p "$TOKEN" '{username:$u, password:$p}' \
+          if ! jwt="$(jq -n '{username:env.DHUSER, password:env.TOKEN}' \
             | curl -s -H 'Content-Type: application/json' --data @- \
-              https://hub.docker.com/v2/users/login/ | jq -r .token)"
-          if [ -z "$jwt" ] || [ "$jwt" = "null" ]; then
+              https://hub.docker.com/v2/users/login/ | jq -er '.token | strings')" ||
+             ! [[ "$jwt" =~ ^[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+$ ]]; then
             echo "Could not obtain a DockerHub token; leaving staging tags in place"
             exit 0
           fi
