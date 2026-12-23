@@ -40,7 +40,8 @@ t-doc        = "test --doc --workspace"
 # cargo cov-html            detailed HTML report -> target/llvm-cov/html/
 # cargo cov-open            the HTML report, straight into the browser
 # cargo cov-lcov            LCOV file for external tools
-# cargo cov-ci              the gate CI enforces (>= 80 % workspace lines)
+# cargo cov-ci              the gate CI enforces (workspace lines; the floor is
+#                           --fail-under-lines below, the same as in ci.yml)
 cov          = "llvm-cov --workspace --all-features"
 cov-html     = "llvm-cov --workspace --all-features --html --open --output-dir target/llvm-cov/html"
 cov-open     = "llvm-cov --workspace --all-features --open"

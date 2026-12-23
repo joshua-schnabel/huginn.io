@@ -270,7 +270,7 @@ jobs:
       - name: cargo check on the floor toolchain
         run: cargo check --workspace --all-targets --locked
 
-  # ── Source: Code coverage ≥ 80 % ──────────────────────────────────────────
+  # ── Source: Code coverage ──────────────────────────────────────────────────
   # Depends on `check`, not on `test`, so it runs *alongside* the two toolchain
   # legs instead of behind them. `cargo llvm-cov --all` runs the whole suite
   # itself, instrumented — waiting for `test` first never added confidence, it
@@ -279,7 +279,7 @@ jobs:
   # anything. The cost is a coverage run that is also spent on a red push;
   # `source-gate` still lists both jobs, so nothing stops blocking.
   coverage:
-    name: Source · Code Coverage (≥ 80%)
+    name: Source · Code Coverage
     runs-on: ubuntu-latest
     needs: check
     timeout-minutes: 20
@@ -345,7 +345,7 @@ jobs:
             /^LH:/ { hit   += $2 }
             END {
               if (found == 0) { print "No coverage data."; exit }
-              printf "## Coverage\n\n**%.2f %%** of %d workspace lines (gate: at least 80 %%)\n",
+              printf "## Coverage\n\n**%.2f %%** of %d workspace lines (gate: `--fail-under-lines` in `ci.yml`)\n",
                      hit * 100 / found, found
             }
           ' lcov.info >> "$GITHUB_STEP_SUMMARY"

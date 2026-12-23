@@ -84,7 +84,7 @@ must not (they are the required checks). `needs` orders everything.
    check green. Red is a decision, not a defect: pin the dependency back with
    `cargo update -p <crate> --precise <version>`, or raise the floor, which
    `versioning.md` allows in a minor release.
-5. **`coverage`** — `cargo llvm-cov --fail-under-lines 80`, **workspace-aggregate
+5. **`coverage`** — `cargo llvm-cov --fail-under-lines <floor>`, **workspace-aggregate
    line** coverage, not per-file and not regions. Uploads `lcov.info` and writes
    the percentage into the job summary, computed from the file's `LF`/`LH`
    records. The `cargo-llvm-cov` binary is pinned in `.github/tool-pins.env`
@@ -302,7 +302,9 @@ It reports:
   `main` that is not green (a cancelled one was superseded and does not count);
 - the newest run of `advisories.yml`, `image-scan.yml`,
   `lockfile-maintenance.yml`, `tool-pins.yml`, `dev-catchup.yml`, `release.yml` or
-  `release-dispatch.yml` failed;
+  `release-dispatch.yml` failed, and the newest run of `lockfile-maintenance.yml`
+  in which the weekly `cargo update` ran — otherwise the green daily cooldown run
+  hides a failed Monday update or proposal;
 - a workflow GitHub disabled for inactivity — it does that to schedules in a
   public repository after 60 days without activity. One disabled by hand is
   not reported;

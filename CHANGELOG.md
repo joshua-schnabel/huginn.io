@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The watchdog now reports a failed weekly lockfile update.** It looked only at the newest run of `lockfile-maintenance.yml`, and on Mondays the green daily cooldown run at 06:17 replaced a red update from 04:41 before the watchdog looked at 07:37 — the lockfile could stop moving without a report. It now also checks the newest run in which the `cargo update` job actually ran, with that run's conclusion, so a failed proposal after the update counts too.
+- **Three more places no longer read a failed command as an empty answer:** the base commit in `lockfile-maintenance.yml` and `tool-pins.yml` is assigned before it is written to the step output, and `release.yml` reads the tag message before parsing the recorded digest out of it.
+
+### Changed
+
+- **The coverage floor is named, not repeated.** Documents, the README badge, the coverage job's name, its job summary, the release test report and the alias comment no longer quote the number; they point to `--fail-under-lines` in `ci.yml` and the `cov-ci` alias, which stay the one place it is set. The Dockerfile comment names `rust-version` instead of repeating it, and the pipeline profile records the standard commit it was last audited against.
+
 ## [1.1.10] - 2026-12-23
 
 ### Fixed

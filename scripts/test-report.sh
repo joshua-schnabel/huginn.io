@@ -125,7 +125,7 @@ with open(report_path, "w", encoding="utf-8", newline="\n") as f:
                 f"{s['ignored']} | {s['duration']} |\n")
     if total_line_cov:
         f.write(f"\n## Coverage\n\n**Line coverage (workspace): {total_line_cov}** "
-                f"(CI gate: ≥ 80%)\n\n```\n" + "\n".join(coverage) + "\n```\n")
+                f"(CI gate: `--fail-under-lines` in `ci.yml`)\n\n```\n" + "\n".join(coverage) + "\n```\n")
     f.write("\n## All tests by suite\n\n")
     for s in suites:
         if not s["lines"]:
