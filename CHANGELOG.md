@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A failed `cargo update` in the weekly lockfile run no longer passes as "nothing to propose".** The step piped its output through `tee` under the default shell, which takes `tee`'s exit status, so a failed resolution left the step green and the lockfile silently stopped moving. It now runs with `shell: bash`, whose pipefail turns the failure red, where the watchdog sees it. Two more steps with the same pattern got the same fix: the lockfile run's search for an open proposal, which skipped the day green when `gh pr list` failed, and the ghcr mirror, which skipped the mirror green when `jq` failed.
+
 ## [1.1.9] - 2026-12-22
 
 ### Changed
