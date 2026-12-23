@@ -391,8 +391,8 @@ the step that token.
   the digest changed is a patch (a rebuilt base); same image, same first number
   and same suffix (`-slim`) is a minor; anything else — another image name such
   as a new Debian release, another suffix, a file besides the Dockerfile, a line
-  that does not parse — is left for review. A flagged FROM instruction also
-  needs review because the flag occupies the image field. Auto-merge is
+  that does not parse — is left for review. Both `FROM` instructions must have a
+  SHA-256 digest, the same optional stage name and no flags. Auto-merge is
   requested only for the commit that triggered the check.
 - **GitHub's own actions** (`actions/*`, `github/*`) are auto-merged like crates,
   when every name in `fetch-metadata`'s `dependency-names` is one of them.
