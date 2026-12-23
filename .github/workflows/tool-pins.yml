@@ -74,7 +74,10 @@ jobs:
         # pass with a partly rewritten file.
         shell: bash
         run: |
-          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          # Assigned first: a failed substitution inside `echo` would not stop
+          # the step.
+          base=$(git rev-parse HEAD)
+          echo "base=$base" >> "$GITHUB_OUTPUT"
           bash scripts/tool-pins.sh update | tee "$RUNNER_TEMP/moved.txt"
           if git diff --quiet -- .github/tool-pins.env; then
             echo "Every pin is current; nothing to propose."

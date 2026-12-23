@@ -109,7 +109,7 @@ every `github.ref == 'refs/heads/dev'` check silently reads false. A job with
 | Source · Tests (beta, canary) | yes | yes | yes | — |
 | Source · Supply-chain (cargo-deny) | yes 🚫 | yes | yes | — |
 | Source · MSRV (`rust-version` toolchain) | yes 🚫 | yes | yes | — |
-| Source · Coverage ≥ 80 % | yes 🚫 | yes | yes | — |
+| Source · Code Coverage | yes 🚫 | yes | yes | — |
 | Source · Version gate | yes 🚫† | ➖ | yes 🚫 | — |
 | Security · Semgrep · ShellCheck · Actionlint | yes 🚫* | yes | yes | — |
 | Image · Build (per arch, native) | yes 🚫 | yes | yes | — |
@@ -680,8 +680,8 @@ the two `staging-*` tags once the multi-arch manifest points at their digests.
 
 ## Dependencies
 
-Dependabot opens one grouped PR per ecosystem — cargo, github-actions, docker —
-weekly, against `dev`, with a 3-day cooldown. `dependabot-auto-merge.yml`
+Dependabot opens grouped PRs per ecosystem against `dev`, with a 3-day
+cooldown: cargo and docker weekly, github-actions monthly (below). `dependabot-auto-merge.yml`
 auto-merges patch and minor bumps of crates and base images — a base image's
 bump read from the Dockerfile's diff, because `fetch-metadata` misreads a
 `FROM` with tag and digest; a group containing

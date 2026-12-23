@@ -1,7 +1,7 @@
 # ── Stage 1: Build ────────────────────────────────────────────────────────
-# Keep in sync with rust-version in the workspace Cargo.toml.
-# 1.88 is the floor set by hickory-resolver 0.26, which is required for
-# RUSTSEC-2026-0119 — 0.24 pins a vulnerable hickory-proto.
+# Keep at or above rust-version in the workspace Cargo.toml. That floor was
+# set by the hickory-resolver release required for RUSTSEC-2026-0119 (the one
+# before it pinned a vulnerable hickory-proto); see AGENTS.md §6.
 #
 # Pinned by digest, with the tag kept in front of it. Every GitHub Action in
 # this repository is pinned to a 40-character SHA because a tag is movable and a
