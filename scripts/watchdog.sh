@@ -147,7 +147,8 @@ newest_job() {
     job_conclusion=$(gh api "repos/$repo/actions/runs/$id/jobs" \
                        --jq ".jobs[] | select(.name == \"$job\") | .conclusion")
     case $job_conclusion in
-      ''|skipped) continue ;;
+      # Cancelled by hand says nothing about the update; look further back.
+      ''|skipped|cancelled) continue ;;
     esac
     printf '%s\t%s\n' "$run_conclusion" "https://github.com/$repo/actions/runs/$id"
     return 0
@@ -158,6 +159,8 @@ newest_job() {
 }
 newest_job lockfile-maintenance.yml "cargo update" \
   | while IFS=$'\t' read -r conclusion url; do
+      # The same run may already be reported as the workflow's newest.
+      grep -qF "($url)" "$found" && continue
       case $conclusion in
         failure|timed_out|startup_failure)
           add "failed-lockfile-update" "The weekly lockfile run (\`cargo update\` and its proposal) failed — [run]($url)." ;;
