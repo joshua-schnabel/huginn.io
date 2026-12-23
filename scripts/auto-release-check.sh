@@ -38,7 +38,10 @@ export LC_ALL=C
 out=${GITHUB_OUTPUT:-/dev/stdout}
 skip() { echo "No automatic release: $*"; echo "due=false" >> "$out"; exit 0; }
 
-last=$(git tag -l 'v*' --sort=-v:refname | head -1)
+# `sed -n 1p`, not `head -1`: under pipefail, `head` exiting after one line
+# kills git with SIGPIPE once the tag list outgrows the pipe buffer, and the
+# check fails for no reason (the same fix as in release-dispatch.yml).
+last=$(git tag -l 'v*' --sort=-v:refname | sed -n 1p)
 [ -n "$last" ] || skip "no release tag to compare with"
 echo "Comparing dev with $last."
 
