@@ -133,27 +133,36 @@ done
 # failed update is no longer the newest run when this script looks at 07:37 —
 # the cooldown run is green, and the lockfile stops moving without a report.
 # So for that workflow the newest run in which the update job actually ran
-# counts too. Jobs are read per run, newest first, until one did not skip.
+# counts too — with the run's conclusion, which also covers the proposal job
+# that follows the update. Jobs are read per run, newest first, until one did
+# not skip.
 newest_job() {
-  local workflow=$1 job=$2 ids id conclusion
+  local workflow=$1 job=$2 runs id run_conclusion job_conclusion
   grep -qxF ".github/workflows/$workflow" "$work/workflows" || return 0
-  ids=$(gh run list --repo "$repo" --workflow "$workflow" --limit 20 \
-          --json databaseId,status --jq '.[] | select(.status == "completed") | .databaseId')
-  for id in $ids; do
-    conclusion=$(gh api "repos/$repo/actions/runs/$id/jobs" \
-                   --jq ".jobs[] | select(.name == \"$job\") | .conclusion")
-    case $conclusion in
+  runs=$(gh run list --repo "$repo" --workflow "$workflow" --limit 20 \
+           --json databaseId,status,conclusion \
+           --jq '.[] | select(.status == "completed") | "\(.databaseId) \(.conclusion)"')
+  while read -r id run_conclusion; do
+    [ -n "$id" ] || continue
+    job_conclusion=$(gh api "repos/$repo/actions/runs/$id/jobs" \
+                       --jq ".jobs[] | select(.name == \"$job\") | .conclusion")
+    case $job_conclusion in
       ''|skipped) continue ;;
     esac
-    printf '%s\t%s\n' "$conclusion" "https://github.com/$repo/actions/runs/$id"
+    printf '%s\t%s\n' "$run_conclusion" "https://github.com/$repo/actions/runs/$id"
     return 0
-  done
+  done <<< "$runs"
+  # None of them ran the job: it was renamed, or the weekly schedule stopped.
+  # Either way the lockfile is not moving, and silence would hide it.
+  printf 'missing\t%s\n' "https://github.com/$repo/actions/workflows/$workflow"
 }
 newest_job lockfile-maintenance.yml "cargo update" \
   | while IFS=$'\t' read -r conclusion url; do
       case $conclusion in
         failure|timed_out|startup_failure)
-          add "failed-lockfile-update" "The weekly \`cargo update\` in \`lockfile-maintenance.yml\` failed — [run]($url)." ;;
+          add "failed-lockfile-update" "The weekly lockfile run (\`cargo update\` and its proposal) failed — [run]($url)." ;;
+        missing)
+          add "missing-lockfile-update" "None of the last 20 runs of [\`lockfile-maintenance.yml\`]($url) ran \`cargo update\` — the job was renamed or its schedule stopped." ;;
       esac
     done
 

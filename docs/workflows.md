@@ -302,7 +302,9 @@ It reports:
   `main` that is not green (a cancelled one was superseded and does not count);
 - the newest run of `advisories.yml`, `image-scan.yml`,
   `lockfile-maintenance.yml`, `tool-pins.yml`, `dev-catchup.yml`, `release.yml` or
-  `release-dispatch.yml` failed;
+  `release-dispatch.yml` failed, and the newest run of `lockfile-maintenance.yml`
+  in which the weekly `cargo update` ran — otherwise the green daily cooldown run
+  hides a failed Monday update or proposal;
 - a workflow GitHub disabled for inactivity — it does that to schedules in a
   public repository after 60 days without activity. One disabled by hand is
   not reported;

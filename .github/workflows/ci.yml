@@ -345,7 +345,7 @@ jobs:
             /^LH:/ { hit   += $2 }
             END {
               if (found == 0) { print "No coverage data."; exit }
-              printf "## Coverage\n\n**%.2f %%** of %d workspace lines (gate: at least 80 %%)\n",
+              printf "## Coverage\n\n**%.2f %%** of %d workspace lines (gate: the `--fail-under-lines` floor above)\n",
                      hit * 100 / found, found
             }
           ' lcov.info >> "$GITHUB_STEP_SUMMARY"

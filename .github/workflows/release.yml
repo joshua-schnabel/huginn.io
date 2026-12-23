@@ -235,8 +235,9 @@ jobs:
         run: |
           # `%(contents)` is the annotated tag's whole message; the digest sits
           # on its own `image-digest: sha256:…` line (see ci.yml).
-          # Read first, as its own command: inside the pipe a failed `git tag`
-          # would read as "no digest recorded".
+          # Read first, as its own command, so a `git` error stops the step
+          # instead of reading as "no digest recorded". (A tag missing locally
+          # still reads that way; the checkout above fetches it.)
           MESSAGE="$(git tag -l --format='%(contents)' "$TAG")"
           RECORDED="$(sed -n 's/^image-digest: *//p' <<< "$MESSAGE" | sed -n 1p)"
 
