@@ -22,7 +22,10 @@
 # One case it cannot tell apart: an edit on dev, during the release, to a line
 # that shipped. The edited line differs from main's, so it moves up as if new,
 # and the housekeeping PR shows it twice — visibly, in review, which is the
-# right failure for a changelog. Dropping it silently would not be.
+# right failure for a changelog. Dropping it silently would not be. A new
+# indented paragraph added under a shipped bullet moves up the same way, but
+# lands under the unreleased entry before it, as one more of its paragraphs;
+# it is still in the PR's diff, only not as an entry of its own.
 #
 # Every comparison is `substr`/`index`/`==`, never a regex built from the
 # version: gawk mis-compiles a dynamic regex containing `\[` and `\]`
@@ -69,9 +72,14 @@ awk -v head="$HEAD" '
   part == "" { pre[++npre] = $0; next }
   part == "rest" { rest[++nrest] = $0; next }
   part == "collect" {
-    if (substr($0, 1, 4) == "### ") { heading = $0; next }
-    if ($0 == "" || ($0 in shipped)) { next }
+    if (substr($0, 1, 4) == "### ") { heading = $0; gap = 0; next }
+    if ($0 == "") { gap = 1; next }
+    if ($0 in shipped) { gap = 0; next }
     if (!(heading in seen)) { seen[heading] = 1; order[++norder] = heading }
+    # An entry here may run over several paragraphs, indented under its bullet.
+    # Without the blank line between them they would read as one.
+    if (gap && substr($0, 1, 1) == " ") { lines[heading] = lines[heading] "\n" }
+    gap = 0
     lines[heading] = lines[heading] $0 "\n"
     next
   }

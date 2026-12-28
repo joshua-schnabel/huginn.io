@@ -674,9 +674,28 @@ acts as the maintainer.
 (`packages: write`), the SARIF uploads (`security-events: write`) and the
 watchdog issue (`issues: write`).
 
-Use a Docker Hub **access token**, not the account password, scoped to
-Read/Write/**Delete** on this repository. Delete is required: `publish` removes
-the two `staging-*` tags once the multi-arch manifest points at their digests.
+Use a Docker Hub **access token**, not the account password, with Read, Write
+and **Delete**. Delete is required: `publish` removes the two `staging-*` tags
+once the multi-arch manifest points at their digests. Create one for this
+pipeline alone, so that it can be revoked without breaking anything else.
+
+**That token cannot be limited to this image.** A Docker Hub personal access
+token reaches every repository of the account; limiting one to named
+repositories takes an organization access token, which needs a paid
+organization plan. Whoever stole this token could therefore overwrite or delete
+the account's other images too. What limits the risk:
+
+- it exists only in the `registry` environment, which admits `dev` and `main`
+  alone ([where the secrets live](#where-the-secrets-live)), and no workflow
+  hands it to a pull-request run;
+- `dev` and `main` are ruleset-protected, so reaching a run that holds it means
+  getting a change merged through the gates — merged, not necessarily reviewed:
+  the rulesets require no approval, and GitHub's own action bumps auto-merge;
+- an image built and pushed with a stolen token carries no provenance from
+  this repository, so `gh attestation verify` rejects it (*Verifying an image*,
+  above). That helps only whoever runs the check, and not against a tag
+  repointed at an older genuine digest, which still verifies; it does nothing
+  for the account's other images.
 
 ## Dependencies
 
