@@ -69,9 +69,14 @@ awk -v head="$HEAD" '
   part == "" { pre[++npre] = $0; next }
   part == "rest" { rest[++nrest] = $0; next }
   part == "collect" {
-    if (substr($0, 1, 4) == "### ") { heading = $0; next }
-    if ($0 == "" || ($0 in shipped)) { next }
+    if (substr($0, 1, 4) == "### ") { heading = $0; gap = 0; next }
+    if ($0 == "") { gap = 1; next }
+    if ($0 in shipped) { gap = 0; next }
     if (!(heading in seen)) { seen[heading] = 1; order[++norder] = heading }
+    # An entry here may run over several paragraphs, indented under its bullet.
+    # Without the blank line between them they would read as one.
+    if (gap && substr($0, 1, 1) == " ") { lines[heading] = lines[heading] "\n" }
+    gap = 0
     lines[heading] = lines[heading] $0 "\n"
     next
   }
