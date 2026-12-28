@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The watchdog no longer stops on a suppression file without a dated entry.** It took the expiry dates out with a second `grep`, which answers 1 on empty input, and under pipefail that ended the run red on the best state there is: nothing left that expires. `sed` takes the date out now. Both files carry dated entries today, so it had not shown yet.
 - **Reopening the changelog after a release keeps an entry's paragraphs apart.** `reopen-changelog.sh` dropped every blank line while it moved entries that landed under the released heading, so an entry with a second, indented paragraph came back as one paragraph. A blank line before an indented line now stays.
+- **The tests that start the real binary no longer fail when a free port is taken before huginn binds it.** The ports are free when the test picks them, but something else can bind one before the binary does; on 2026-12-28 that ended a CI run red with "Address already in use". The tests now start the binary through one helper that waits until it serves and, when it exited because a port was taken, tries again on new ports. Any other exit still fails the test.
 
 ## [1.1.11] - 2026-12-23
 

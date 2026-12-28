@@ -23,8 +23,9 @@ use tokio::process::{Child, Command};
 /// port twice, the second listener fails with "Address already in use", and
 /// the binary exits at startup. That is how `binary_stays_alive_after_startup`
 /// failed on `dev` on 2026-12-14. Another process can still take a port between
-/// this function returning and the binary binding it; that window is the same
-/// for every free-port helper and far narrower than a guaranteed reuse.
+/// this function returning and the binary binding it — on 2026-12-28 something
+/// did, and the debug UI failed with "Address already in use" on `dev`. No
+/// free-port helper can close that window, so [`start_huginn`] retries instead.
 fn free_ports() -> (u16, u16) {
     let a = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let b = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -94,6 +95,74 @@ fn spawn_huginn(cfg: &std::path::Path) -> Child {
         .expect("failed to spawn the huginn binary")
 }
 
+/// A huginn started by [`start_huginn`], with both of its listeners bound.
+struct Running {
+    child: Child,
+    ui_port: u16,
+    cfg: std::path::PathBuf,
+}
+
+/// How often [`start_huginn`] tries fresh ports before it gives up.
+const START_ATTEMPTS: usize = 3;
+
+/// Whether a dead binary's output says a port was taken, on Linux, macOS or
+/// Windows. Only this failure is retried; any other exit is the test's finding.
+fn lost_a_port(output: &str) -> bool {
+    output.contains("Address already in use") || output.contains("os error 10048")
+}
+
+/// Start huginn on fresh ports and wait until it serves.
+///
+/// Ready means the debug UI answers `/health`. The health listener is bound
+/// before the UI, and a failed bind of either ends the process, so a UI that
+/// answers means both ports are this process's. If the binary exits because a
+/// port was taken between [`free_ports`] and its own bind, that is the window
+/// `free_ports` documents, not a defect: try again on new ports. Any other
+/// exit, or no answer within the limit, fails the test with the binary's
+/// output.
+async fn start_huginn(dir: &std::path::Path) -> Running {
+    let mut attempt = 0;
+    'attempts: loop {
+        attempt += 1;
+        let (ui_port, health_port) = free_ports();
+        let cfg = write_config(dir, ui_port, health_port);
+        let mut child = spawn_huginn(&cfg);
+        let url = format!("http://127.0.0.1:{ui_port}/health");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+
+        loop {
+            if let Some(status) = child.try_wait().expect("try_wait failed") {
+                let out = child.wait_with_output().await.unwrap();
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                if attempt < START_ATTEMPTS && (lost_a_port(&stdout) || lost_a_port(&stderr)) {
+                    continue 'attempts;
+                }
+                panic!(
+                    "binary exited on its own with {status} — it must run until signalled.\n\
+                     stdout:\n{stdout}\nstderr:\n{stderr}"
+                );
+            }
+            // Bounded, because what holds the port may not be this huginn: a
+            // listener that accepts and never answers would stall the loop here,
+            // and the exit check above would never run again.
+            let answered = tokio::time::timeout(Duration::from_secs(1), reqwest::get(&url)).await;
+            if matches!(answered, Ok(Ok(r)) if r.status().is_success()) {
+                return Running {
+                    child,
+                    ui_port,
+                    cfg,
+                };
+            }
+            if tokio::time::Instant::now() >= deadline {
+                child.kill().await.ok();
+                panic!("huginn did not serve /health within 10s of starting");
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
 /// Poll `f` until it returns true or `limit` elapses.
 async fn wait_until<F, Fut>(limit: Duration, mut f: F) -> bool
 where
@@ -119,9 +188,7 @@ where
 #[tokio::test]
 async fn binary_stays_alive_after_startup() {
     let dir = tempfile::tempdir().unwrap();
-    let (ui_port, health_port) = free_ports();
-    let cfg = write_config(dir.path(), ui_port, health_port);
-    let mut child = spawn_huginn(&cfg);
+    let Running { mut child, .. } = start_huginn(dir.path()).await;
 
     tokio::time::sleep(Duration::from_secs(1)).await;
 
@@ -143,15 +210,14 @@ async fn binary_stays_alive_after_startup() {
 #[tokio::test]
 async fn binary_serves_health_endpoint() {
     let dir = tempfile::tempdir().unwrap();
-    let (port, health_port) = free_ports();
-    let cfg = write_config(dir.path(), port, health_port);
-    let mut child = spawn_huginn(&cfg);
+    let Running {
+        mut child, ui_port, ..
+    } = start_huginn(dir.path()).await;
 
-    let url = format!("http://127.0.0.1:{port}/health");
-    let ok = wait_until(Duration::from_secs(10), || async {
-        matches!(reqwest::get(&url).await, Ok(r) if r.status().is_success())
-    })
-    .await;
+    // start_huginn has waited for this already; ask once more so the assertion
+    // is this test's own rather than a side effect of the helper.
+    let url = format!("http://127.0.0.1:{ui_port}/health");
+    let ok = matches!(reqwest::get(&url).await, Ok(r) if r.status().is_success());
 
     child.kill().await.ok();
 
@@ -173,12 +239,12 @@ async fn binary_serves_health_endpoint() {
 async fn healthcheck_subcommand_reports_liveness_of_a_running_binary() {
     let dir = tempfile::tempdir().unwrap();
     let (ui_port, health_port) = free_ports();
-    let cfg = write_config(dir.path(), ui_port, health_port);
+    let idle_cfg = write_config(dir.path(), ui_port, health_port);
 
     // Nothing running yet: the check must fail.
     let before = Command::new(env!("CARGO_BIN_EXE_huginn"))
         .arg("--config")
-        .arg(&cfg)
+        .arg(&idle_cfg)
         .arg("healthcheck")
         .output()
         .await
@@ -189,7 +255,8 @@ async fn healthcheck_subcommand_reports_liveness_of_a_running_binary() {
         String::from_utf8_lossy(&before.stderr)
     );
 
-    let mut child = spawn_huginn(&cfg);
+    // start_huginn writes a new config on fresh ports; the check below reads it.
+    let Running { mut child, cfg, .. } = start_huginn(dir.path()).await;
 
     // Poll the subcommand itself rather than the socket — the thing under test
     // is the command the container runs, not the port it happens to use.
@@ -224,15 +291,13 @@ async fn healthcheck_subcommand_reports_liveness_of_a_running_binary() {
 #[tokio::test]
 async fn binary_without_a_subcommand_still_runs_the_daemon() {
     let dir = tempfile::tempdir().unwrap();
-    let (port, health_port) = free_ports();
-    let cfg = write_config(dir.path(), port, health_port);
-    let mut child = spawn_huginn(&cfg); // no subcommand — the ENTRYPOINT shape
+    // spawn_huginn passes no subcommand — the ENTRYPOINT shape.
+    let Running {
+        mut child, ui_port, ..
+    } = start_huginn(dir.path()).await;
 
-    let url = format!("http://127.0.0.1:{port}/health");
-    let serving = wait_until(Duration::from_secs(10), || async {
-        matches!(reqwest::get(&url).await, Ok(r) if r.status().is_success())
-    })
-    .await;
+    let url = format!("http://127.0.0.1:{ui_port}/health");
+    let serving = matches!(reqwest::get(&url).await, Ok(r) if r.status().is_success());
 
     child.kill().await.ok();
     assert!(
@@ -248,11 +313,11 @@ async fn binary_without_a_subcommand_still_runs_the_daemon() {
 #[tokio::test]
 async fn binary_executes_probes_and_reports_them() {
     let dir = tempfile::tempdir().unwrap();
-    let (port, health_port) = free_ports();
-    let cfg = write_config(dir.path(), port, health_port);
-    let mut child = spawn_huginn(&cfg);
+    let Running {
+        mut child, ui_port, ..
+    } = start_huginn(dir.path()).await;
 
-    let url = format!("http://127.0.0.1:{port}/metrics/latest");
+    let url = format!("http://127.0.0.1:{ui_port}/metrics/latest");
     let probed = wait_until(Duration::from_secs(15), || async {
         // The probe targets a closed port, so it reports down — that is still a
         // completed probe, which is what is being asserted here.
