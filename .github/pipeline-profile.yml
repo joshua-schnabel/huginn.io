@@ -43,5 +43,5 @@ deviations:
   # for the narrowest token Docker Hub offers and for its reach to be written
   # down.
   - id: SET-07
-    reason: "Docker Hub cannot limit a personal access token to one repository; that takes an organization access token on a paid plan. The token has read, write and delete, exists only in the registry environment, and docs/ci-cd.md states the remaining risk."
+    reason: "Docker Hub cannot limit a personal access token to one repository; that takes an organization access token on a paid plan. The token is huginn's own, used by no other project (confirmed by the maintainer 2026-12-28), has read, write and delete, exists only in the registry environment, and docs/ci-cd.md states the remaining risk."
     decided: "2026-12-28"

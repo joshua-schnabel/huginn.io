@@ -184,7 +184,7 @@ for file in deny.toml .trivyignore.yaml; do
   # No dated entry left is the goal, not an error: grep's "no match" (1)
   # passes, a real failure (2) still stops the script. `sed` takes the date out
   # because a second grep would answer 1 again, on empty input, and under
-  # pipefail that stopped the script as soon as one of the files was empty.
+  # pipefail that stopped the script as soon as one file had no dated entry.
   { grep -oE '(expires|expired_at:) *[0-9]{4}-[0-9]{2}-[0-9]{2}' "$work/$file" || [ $? -eq 1 ]; } \
     | sed -E 's/^.*([0-9]{4}-[0-9]{2}-[0-9]{2})$/\1/' | sort -u \
     | while read -r date; do

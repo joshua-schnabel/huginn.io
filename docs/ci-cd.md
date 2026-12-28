@@ -689,10 +689,13 @@ the account's other images too. What limits the risk:
   alone ([where the secrets live](#where-the-secrets-live)), and no workflow
   hands it to a pull-request run;
 - `dev` and `main` are ruleset-protected, so reaching a run that holds it means
-  getting a change merged through the gates;
-- an image pushed with a stolen token carries no provenance from this
-  repository, so `gh attestation verify` rejects it (*Verifying an image*,
-  above).
+  getting a change merged through the gates — merged, not necessarily reviewed:
+  the rulesets require no approval, and GitHub's own action bumps auto-merge;
+- an image built and pushed with a stolen token carries no provenance from
+  this repository, so `gh attestation verify` rejects it (*Verifying an image*,
+  above). That helps only whoever runs the check, and not against a tag
+  repointed at an older genuine digest, which still verifies; it does nothing
+  for the account's other images.
 
 ## Dependencies
 

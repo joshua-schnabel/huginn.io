@@ -22,7 +22,10 @@
 # One case it cannot tell apart: an edit on dev, during the release, to a line
 # that shipped. The edited line differs from main's, so it moves up as if new,
 # and the housekeeping PR shows it twice — visibly, in review, which is the
-# right failure for a changelog. Dropping it silently would not be.
+# right failure for a changelog. Dropping it silently would not be. A new
+# indented paragraph added under a shipped bullet moves up the same way, but
+# lands under the unreleased entry before it, as one more of its paragraphs;
+# it is still in the PR's diff, only not as an entry of its own.
 #
 # Every comparison is `substr`/`index`/`==`, never a regex built from the
 # version: gawk mis-compiles a dynamic regex containing `\[` and `\]`
