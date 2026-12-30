@@ -25,7 +25,8 @@ The pipeline's rationale is [`ci-cd.md`](ci-cd.md); cutting a release is
 | `dev-catchup.yml` | hourly · manual | Start CI and Security on `dev` for a commit no push started them for; look again at an update that was too young; start `security-release.yml` |
 
 Dependency updates are configured in `.github/dependabot.yml` — one grouped PR
-per ecosystem (cargo, github-actions, docker), all targeting `dev`. That is
+of patch and minor bumps per ecosystem (two for github-actions: GitHub's own
+and everyone else's) and one PR per major, all targeting `dev`. That is
 Dependabot config, not a workflow. It covers direct crates only; the transitive
 ones are `lockfile-maintenance.yml`'s, and the tools the workflows run outside
 `uses:` are `tool-pins.yml`'s.
@@ -77,9 +78,9 @@ must not (they are the required checks). `needs` orders everything.
    every pull request, the update that would fix it included — `h2` in the
    autumn of 2026, `chrono` and `url` in November held every update off `dev`
    for weeks. What is already on `dev` is reported by `advisories.yml`.
-   The blocking advisories checks — the strict one here, both runs of
-   `deny-new-advisories.sh` (here, and in `lockfile-maintenance.yml`'s
-   `recheck`) and `advisories.yml`'s — run through
+   The blocking advisories checks — the strict one here,
+   `deny-new-advisories.sh`, `advisories.yml`'s and the scan in
+   `security-updates.yml` (`scripts/security-findings.sh`) — run through
    `scripts/cargo-deny-retry.sh`: cargo-deny fetches the advisory database
    first, and that fetch hung for five minutes twice in December 2026. An
    attempt that runs past two minutes is stopped and started again, up to
@@ -317,7 +318,9 @@ It reports:
   `lockfile-maintenance.yml`, `tool-pins.yml`, `dev-catchup.yml`,
   `security-updates.yml`, `security-release.yml`, `release.yml` or
   `release-dispatch.yml` failed. None of them has two schedules any more, so the
-  newest run is the one that counts;
+  newest run is the one that counts. The script also names `binary-pins.yml`
+  and `maintenance/binary-pins`, which this repository does not have; it skips
+  what is not there;
 - a workflow GitHub disabled for inactivity — it does that to schedules in a
   public repository after 60 days without activity. One disabled by hand is
   not reported;
@@ -362,8 +365,8 @@ rather than running. Open the PR yourself after the first push.
 ## `dependabot-auto-merge.yml` — Dependabot policy
 
 **Runs on** `pull_request`, but acts only when the author is `dependabot[bot]`.
-Two things in one job on purpose: they act on the same event and the second
-depends on what the first did, so separate workflows would race.
+Three things in one job on purpose: they act on the same event and each
+depends on what the one before did, so separate workflows would race.
 
 ### 1. Retarget a security update onto `dev`
 
@@ -421,7 +424,8 @@ the step that token.
 - **Third-party GitHub Actions** updates are never auto-merged, whatever their size. An
   action runs inside the jobs that hold credentials (`push` and `publish` with
   `DOCKERHUB_TOKEN`; `tag`, `prepare-dev` and `release-dispatch` with the release
-  app's key; `lockfile-maintenance`'s `propose` and `enable` with the maintenance app's); a
+  app's key, also when `security-release.yml` calls it; the `propose` jobs of
+  `lockfile-maintenance`, `security-updates` and `tool-pins` with the maintenance app's); a
   crate or a base image never does. SHA pinning is no defence against a malicious *new*
   release, since Dependabot proposes its SHA, and the cooldown only delays it —
   and what such code does in a job is on record: in March 2025 a compromised
@@ -592,7 +596,7 @@ the job on a missing or malformed value.
 
 - **`look`** checks out `dev` without a credential and runs
   `scripts/tool-pins.sh update`: `cargo-llvm-cov` and actionlint move to their
-  newest stable release that has been out for a week, Semgrep to the version
+  newest stable release that has been out for 48 hours, Semgrep to the version
   its `latest` tag points to. Images get the digest of their multi-arch index.
   No environment; the token reads this repository and public release lists.
 - **`propose`** takes the `maintenance` environment, commits the file through
@@ -706,11 +710,12 @@ it checks `dev` out — but its job takes the `release` environment, which admit
   `scripts/push-signed.sh`, so GitHub signs it as the app. Without the app the
   job fails before anything is pushed.
 
-- **On the schedule**, the owner check is skipped — a schedule runs `main`'s
-  copy of the file, which only a reviewed merge changes — and
+- **On the schedule, or when `security-release.yml` calls it**, the owner
+  check is skipped — both run `main`'s copy of the file, which only a reviewed
+  merge changes — and
   `scripts/auto-release-check.sh` decides first, before any token is minted.
-  It releases a patch only when, since the newest tag, `Cargo.lock` or the
-  Dockerfile's `FROM` lines changed and every other changed file is on an
+  It releases a patch only when, since the newest tag, `Cargo.lock`, the
+  Dockerfile's `FROM` lines or `binary-pins.env` changed and every other changed file is on an
   allowlist that ships nothing (changelog, docs, Markdown, `.github/`,
   `.claude/`, `scripts/`; renames count as delete plus add); no release PR
   into `main` is open and `main` is the newest tag's commit; and the newest push or dispatch run of `ci.yml` and
@@ -737,10 +742,11 @@ them like a push would.
   to read; restarting it every hour would only hide it.
 - **A commit younger than 15 minutes is left alone**, so a push run that GitHub
   has not listed yet is not doubled. The next hour picks it up.
-- **What its token can do:** `actions: write` and `contents: read`. The job runs
-  `gh` and nothing from the repository, no third-party action. In `ci.yml` a
-  dispatch publishes only on `dev`; on any other ref it runs the gates alone, and
-  `tag` never runs on a dispatch.
+- **What its token can do:** `actions: write`, `contents: read` and
+  `pull-requests: read`. The job runs `gh` and nothing from the repository, no
+  third-party action. In `ci.yml` a dispatch publishes only on `dev`; on any
+  other ref it runs the gates alone unless `image: true` asks for a test image
+  of a work branch, and `tag` never runs on a dispatch.
 - **The schedule runs from `main`'s copy** of the file, like every scheduled
   workflow, so it took effect with the first release that contained it.
 

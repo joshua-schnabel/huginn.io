@@ -230,7 +230,8 @@ back.
   a **dated measurement** ("17 CVEs when counted on 2026-08-02"). Both keep
   their numbers, and both say when.
 - `cargo fmt` defaults (no `rustfmt.toml`); **fix** clippy rather than
-  `#[allow]`-ing it, and if an allow is genuinely needed, give a one-line reason.
+  `#[allow]`-ing it, and if an allow is genuinely needed, give the reason in the
+  attribute (`reason = "…"`); `cargo lint-code` rejects one without.
 - Avoid `unsafe`. Adding a dependency needs approval (§3).
 
 ### Project idioms

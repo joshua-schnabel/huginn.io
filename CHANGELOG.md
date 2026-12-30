@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Every update waits 48 hours, except a critical fix.** The weekly lockfile update lets Cargo pass over younger releases and merges by itself once its checks pass, instead of waiting three days after it was opened; a Dependabot crate update merges only once every crate it adds to `Cargo.lock` is 48 hours old; a major gets a pull request of its own; a third-party action update that fixes a known vulnerability is auto-merged once `scripts/action-update.sh` confirms it; and what waits for the maintainer is assigned to them. The jobs that sign a maintenance commit first check it against the current `dev`.
+- **Every update waits 48 hours, except a critical fix.** The weekly lockfile update lets Cargo pass over younger releases and merges by itself once its checks pass, instead of waiting three days after it was opened; a Dependabot crate update merges only once every crate it adds to `Cargo.lock` is 48 hours old; a major gets a pull request of its own; a third-party action update that fixes a known vulnerability is auto-merged once `scripts/action-update.sh` confirms it; and what waits for the maintainer is assigned to them; the tool pins move to releases 48 hours old instead of a week. The jobs that sign a maintenance commit first check it against the current `dev`.
 - **The Distroless base image is pinned as `latest@sha256:…`**, so the security update job can find a newer digest of the same tag.
 - **The pipeline follows pipeline-template `99d0177`.** The agent rules say when to sync with it again, and the Docker Hub token deviation is gone because the standard now asks only for what Docker Hub offers.
 

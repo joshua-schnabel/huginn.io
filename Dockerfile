@@ -44,8 +44,8 @@ RUN find . -name "*.rs" -exec touch {} \; && cargo build --release --locked
 # because it is what the digest was taken from: the security update job reads
 # the tag to find a newer digest of it, and the standard asks for tag@digest
 # (IMG-08). R4 in docs/risks.md makes keeping this
-# current an operational duty; Dependabot moves the digest, and the Trivy gate
-# is what says when it must.
+# current an operational duty; Dependabot moves the digest, security-updates.yml
+# moves it for a critical finding, and the Trivy gate is what says when it must.
 FROM gcr.io/distroless/cc-debian12:latest@sha256:e5d81ddde149641e2a9ba55be4545bc125c67de07508b03ba4c22e6eb0ded5aa
 
 COPY --from=builder /build/target/release/huginn /usr/local/bin/huginn

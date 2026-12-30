@@ -81,7 +81,7 @@ that is also spent on a red push; both jobs are still in `source-gate`, so
 neither stops blocking.
 
 Job display names carry a `Source ·` / `Image ·` / `Release ·` / `Security ·`
-prefix. GitHub has no stages of its own — the run graph is drawn from `needs`
+/ `Branch ·` prefix. GitHub has no stages of its own — the run graph is drawn from `needs`
 alone — so the prefixes are what makes the job list group by stage, and each
 gate writes its members and their results to the run summary. The three **gate**
 names deliberately carry no prefix; see "Repository settings" below.
@@ -120,6 +120,7 @@ every `github.ref == 'refs/heads/dev'` check silently reads false. A job with
 | Release · Attest provenance | — | yes | yes | — |
 | Release · Tag (`vX.Y.Z`, release app) | — | — | new version only | — |
 | GitHub Release + housekeeping PR | — | — | — | yes |
+| Branch · Publish test image (ghcr only) | — | — | — | — |
 
 🚫 blocks · 🚫* Semgrep blocks only on ERROR-severity findings; ShellCheck and
 actionlint block on any finding · 🚫† enforced only on a PR whose base is `main`
@@ -128,7 +129,9 @@ counts anything that is not `success` as a failure.
 
 A `workflow_dispatch` of `ci.yml` on `dev` — by hand, or by `dev-catchup.yml`
 for a commit whose push started nothing — runs the "push dev" column. On any
-other ref a dispatch runs the gates and publishes nothing.
+other ref a dispatch runs the gates and publishes nothing, except that on a
+`feature/`, `fix/` or `chore/` branch with `image: true` it pushes a test image
+of that branch to ghcr.io (`Branch · Publish test image`).
 
 **Everything marked 🚫 blocks through one of the three gates**, never by being
 named in the ruleset itself — "Repository settings" below says why, and which
@@ -182,13 +185,17 @@ The session token goes to `curl -K -` after a format check.
 
 **Permissions are least-privilege per job.** The default is `contents: read`.
 `publish` needs `packages: write` for the ghcr mirror and nothing beyond read on
-the repository; `tag` holds `contents: read` and writes with the release app's
+the repository, and so does `branch-image` for a test image, with `GITHUB_TOKEN`
+alone and no environment; `tag` holds `contents: read` and writes with the release app's
 token, which is minted with `contents: write` alone; the Trivy and Semgrep jobs
 need `security-events: write` for the SARIF upload, and in `security.yml` that
 permission is scoped to the Semgrep job alone
 — ShellCheck and actionlint only read the tree. `dev-catchup.yml` holds
-`actions: write` to dispatch `ci.yml` and `security.yml` on `dev`, and runs
-nothing but `gh`. `watchdog.yml` holds `issues: write` besides reads of Actions,
+`actions: write` and `pull-requests: read` to dispatch `ci.yml`,
+`security.yml` and `security-release.yml` and to rerun a Dependabot PR's checks,
+and runs nothing but `gh`. `security-updates.yml` scans and resolves with a
+read-only token and no environment; only its `propose` job takes the
+maintenance app's key, and it checks out nothing. `watchdog.yml` holds `issues: write` besides reads of Actions,
 pull requests and contents, and runs only `actions/checkout` and its own script;
 `image-scan.yml` only reads.
 
@@ -287,8 +294,8 @@ error and a clean scan look very different, and only one of them is good news.
 
 `scan` blocks on **fixable** CRITICAL/HIGH only. A gate that blocks on findings
 nobody can act on is a gate that gets switched off — and the distroless base
-carries 17 unfixable LOW/MEDIUM CVEs that stay visible as open alerts on purpose
-([R4](risks.md)).
+carries unfixable LOW/MEDIUM CVEs (17 when counted on 2026-08-02) that stay
+visible as open alerts on purpose ([R4](risks.md)).
 
 `.trivyignore.yaml` is read by the blocking scan only, so a suppressed finding
 still reaches the Security tab. It is meant to stay close to empty, and its
@@ -511,8 +518,8 @@ new repositories. It grants `GITHUB_TOKEN` the right to open *and approve* pull
 requests. Approval grants nothing while the rulesets require no review, which is
 exactly why switching it off costs nothing and closes the path for the day they
 do. Nothing here needs it: the release PR and the housekeeping PR are opened
-with the release app's token, the lockfile PR with the maintenance app's, and
-neither is GitHub Actions. No job falls back to `GITHUB_TOKEN` for a PR.
+with the release app's token, the lockfile, security-update and tool-pin PRs
+with the maintenance app's, and neither app is GitHub Actions. No job falls back to `GITHUB_TOKEN` for a PR.
 
 **Allow only the actions the workflows use** (Settings → Actions → General →
 Actions permissions). "Require actions to be pinned to a full-length commit SHA"
@@ -665,14 +672,14 @@ means the app has proved it can push the tag before anything else is locked out.
 the release app's token; GitHub signs a commit an app creates there when it
 carries no author or committer of its own, so they arrive signed and verified as
 the app. The script checks `verification.verified` on every commit and moves the
-branch only when all of them are. `lockfile-maintenance.yml` does the same with
-the maintenance app. Until 2026-12 the release jobs signed with a GPG key
+branch only when all of them are. `lockfile-maintenance.yml`,
+`security-updates.yml` and `tool-pins.yml` do the same with the maintenance app. Until 2026-12 the release jobs signed with a GPG key
 registered on the maintainer's account, from `GPG_PRIVATE_KEY` and
 `GPG_PASSPHRASE` in `release`; with those gone, no credential in the pipeline
 acts as the maintainer.
 
-`GITHUB_TOKEN` is built in and needs no setup. It carries the ghcr mirror
-(`packages: write`), the SARIF uploads (`security-events: write`) and the
+`GITHUB_TOKEN` is built in and needs no setup. It carries the ghcr mirror and
+the branch test images (`packages: write`), the SARIF uploads (`security-events: write`) and the
 watchdog issue (`issues: write`).
 
 Use a Docker Hub **access token**, not the account password, with Read, Write
@@ -723,8 +730,8 @@ does not wait. Once `dev` fixes something the published release still has,
 `security-release.yml` starts a patch release then, not on Friday.
 
 **Automatic patch releases.** Every Friday `release-dispatch.yml` releases a
-patch on its own when, since the last release, `Cargo.lock` or the
-`Dockerfile`'s `FROM` lines moved on `dev`, nothing else that ships did, no
+patch on its own when, since the last release, `Cargo.lock`, the
+`Dockerfile`'s `FROM` lines or `binary-pins.env` moved on `dev`, nothing else that ships did, no
 release is in flight, and CI and Security are green for `dev`'s head. It
 writes the changelog entry itself. Source, any `Cargo.toml`, `config/`,
 `.cargo/`, the suppression files or any other Dockerfile line wait for the
@@ -752,7 +759,7 @@ PR the maintainer merges.
 ## Local equivalents
 
 ```bash
-cargo fmt-check && cargo lint && cargo t-all && cargo audit-all && cargo cov-ci
+cargo fmt-check && cargo lint && cargo lint-code && cargo t-all && cargo audit-all && cargo cov-ci
 shellcheck --severity=warning scripts/*.sh
 actionlint
 docker compose -f docker-compose.integration.yml up -d --build && bash scripts/integration-test.sh

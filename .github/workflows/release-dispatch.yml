@@ -10,7 +10,7 @@ name: Release (dispatch)
 # ── Automatic patch releases ─────────────────────────────────────────────
 # Weekly, the schedule below runs the same job without anyone pressing the
 # button: scripts/auto-release-check.sh decides whether `dev` holds only
-# dependency, Telegraf and base-image updates and is green, and if so writes the
+# dependency, pinned-binary and base-image updates and is green, and if so writes the
 # changelog entry itself and releases a patch. A feature, a manifest change or
 # an MSRV raise on `dev` waits for the maintainer — the script names what it
 # waits for. Decided by the maintainer on 2026-12-17, knowing the price:

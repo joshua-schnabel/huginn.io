@@ -50,21 +50,13 @@ for the InfluxDB writer and a second crypto backend would be the larger change.
 Move both together, once reqwest offers aws-lc-rs as its default or rustls drops
 *ring*.
 
-**Bump the two scanner images by hand.** The actionlint and Semgrep images in
-`security.yml` are pinned by digest, and Dependabot does not update `container:`
-or `docker run` references (`dependabot.yml` says why), so nothing proposes a
-new version. Last checked on 2026-12-12: Semgrep moved to the release `latest`
-pointed at, actionlint was already current. Semgrep's rules are fetched at scan
-time, so an old image still scans with current rules; actionlint's checks are in
-the image. Check again quarterly; the comment at the Semgrep pin says how.
-
 ## Self-maintenance
 
 The goal, set by the maintainer on 2026-12-17: the project keeps itself current,
 and a person is involved only when something is wrong. Most of what kept it
 from doing so has been built: gates into `dev` that fail only on what a change
 introduces, Docker bumps classified from the Dockerfile, the lockfile PR
-auto-merged with a 48-hour wait, deprecations as warnings, a daily watchdog issue,
+auto-merged, taking only releases at least 48 hours old, deprecations as warnings, a daily watchdog issue,
 a daily scan of the published images, a weekly automatic patch release, and
 GitHub's own actions auto-merged. [`workflows.md`](workflows.md) has each.
 What is left:
