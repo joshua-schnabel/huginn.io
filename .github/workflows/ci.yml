@@ -120,7 +120,7 @@ jobs:
         run: cargo fmt --all -- --check
       # Every warning fails, except a deprecation. A dependency update brings
       # deprecations without the code changing, and under a plain `-D warnings`
-      # one in `rustls` turned every pull request red until a
+      # one in `rustls` turned #129 and #136 red — every pull request, until a
       # human rewrote the call. It stays visible as a warning; the flag order
       # matters, the later one wins for that lint.
       - name: cargo clippy
@@ -404,8 +404,8 @@ jobs:
           # The changelog decides the released version, and the image is tagged
           # from it — but the binary inside that image reports `Cargo.toml`'s
           # version through `--version`. Nothing tied the two together, so a
-          # release branch that stamped only one would ship an image that
-          # announces a different version from its tag.
+          # release branch that stamped one and not the other would ship
+          # `huginn:0.4.0` announcing itself as 0.3.0, and no gate would notice.
           # Both release paths already write them together via
           # scripts/set-workspace-version.sh; this is what makes that a rule
           # rather than a habit.
@@ -530,7 +530,7 @@ jobs:
       # Trivy already lists two DB repositories, mirror.gcr.io then ghcr.io,
       # but it moves on to the second only for errors it classes as
       # temporary — and a 429 on the layer fetch is not one of them. On
-      # 2026-12-16 that stopped the image gate with "unexpected status
+      # 2026-12-16 that stopped the image gate of #163 with "unexpected status
       # code 429 Too Many Requests" from mirror.gcr.io, ghcr.io never tried.
       # So: one more attempt, ghcr.io first, and only when the first failed.
       - name: Trivy - full scan (SARIF)
@@ -577,7 +577,7 @@ jobs:
       #
       # The gate mode is supply-chain's (see there): into `dev`, only what this
       # image adds over the one it replaces blocks. A fixable CVE in the
-      # runtime image that upstream has not rebuilt yet is in both images,
+      # distroless runtime that upstream has not rebuilt yet is in both images,
       # so it no longer stops every crate bump until someone writes a
       # suppression; the scheduled image scan reports it instead. Trivy drops
       # an expired suppression by itself, on both sides of the comparison, so
@@ -674,8 +674,24 @@ jobs:
       - name: Load image
         run: docker load -i "${{ runner.temp }}/image.tar"
 
-      - name: Start services and wait for readiness
-        run: docker compose -f docker-compose.integration.yml up -d --no-build --wait --wait-timeout 120
+      # Hardcoded test-only secrets — NOT production values
+      - name: Create test secret files
+        run: |
+          echo -n "integration-test-token-huginn-ci" > /tmp/influx_token.txt
+          echo -n "integration-test-metrics-key" > /tmp/metrics_api_key.txt
+
+      - name: Start services
+        run: docker compose -f docker-compose.integration.yml up -d --no-build
+
+      - name: Wait for InfluxDB to be healthy
+        run: |
+          for i in $(seq 1 24); do
+            if docker compose -f docker-compose.integration.yml exec -T influxdb influx ping > /dev/null 2>&1; then
+              echo "InfluxDB is healthy"; break
+            fi
+            [ "$i" -eq 24 ] && echo "InfluxDB did not become healthy" && exit 1
+            sleep 5
+          done
 
       - name: Run system integration tests
         run: bash scripts/integration-test.sh
@@ -1279,7 +1295,7 @@ jobs:
   # An app token, not GITHUB_TOKEN, because of what has to happen after the
   # push: GitHub does not start a workflow from an event that GITHUB_TOKEN
   # created — the recursion guard — so a tag pushed with it fires nothing and
-  # release.yml (`on: push: tags`) never runs.
+  # release.yml (`on: push: tags`) never runs. muninn.io hit that at v0.1.0.
   # The guard is about GITHUB_TOKEN only; a tag an app pushes does start
   # release.yml, the same way the maintenance app's PRs start CI.
   #

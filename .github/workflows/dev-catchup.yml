@@ -9,7 +9,8 @@ name: Dev catch-up
 # starts no workflow from an event GITHUB_TOKEN created (the recursion guard,
 # AGENTS.md section 6). So the bump landed on `dev` and nothing ran: `:dev` kept
 # the previous build, and the merged commit was never scanned or attested.
-# After two such merges only the next human merge closed the gap.
+# #127 and #130 are two such merges, and only the next human merge closed the
+# gap.
 #
 # `workflow_dispatch` is the one event the guard exempts, so this job asks for
 # the runs that the merge did not start. It runs nothing from the repository

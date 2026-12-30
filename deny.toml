@@ -51,7 +51,7 @@ ignore = [
 # Confidence threshold for license text matching
 confidence-threshold = 0.8
 # Explicitly allowed SPDX license identifiers
-# Tailor this list to the project's dependency tree. cargo-deny
+# Every entry here is matched by at least one crate in the tree. cargo-deny
 # reports an unmatched allowance as `license-not-encountered`, and the rule is to
 # act on it rather than let the list grow into a set of permissions nobody
 # examined — the same reasoning that removed the "OpenSSL" entry (audit F-06),

@@ -3,13 +3,13 @@ name: Lockfile maintenance
 # A weekly `cargo update` against `dev`, opened as one pull request that runs
 # the full pipeline like any other.
 #
-# Dependabot covers direct dependencies only, by decision (dependabot.yml),
-# and its security updates come from the GitHub Advisory Database,
+# Dependabot covers direct dependencies only, by decision (dependabot.yml,
+# #33/#36), and its security updates come from the GitHub Advisory Database,
 # which does not carry every RustSec advisory. Between the two, transitive
 # crates went unpatched: on 2026-10-25 nine RustSec advisories applied to `dev`,
 # four of them in crates Dependabot never proposes and five that it could not
 # see at all. A full `cargo update` reaches every crate in the graph, and Cargo
-# resolves that graph itself — an inconsistent lockfile once came from
+# resolves that graph itself — the inconsistent lockfile #33 produced came from
 # Dependabot's updater editing it crate by crate, not from Cargo.
 #
 # ── The MSRV floor ────────────────────────────────────────────────────────
@@ -46,8 +46,8 @@ name: Lockfile maintenance
 # be yanked or to get an advisory. scripts/update-lockfile.sh makes Cargo pass
 # over younger ones, and says how it keeps a fix that was locked early.
 #
-# Until Rust 1.100 Cargo could not do that, and the pull request waited here
-# for three days instead, with a daily job that looked at its age. Before that
+# Until Cargo could do that, the pull request waited here for three days
+# instead (until 2026-12-28), with a daily job that looked at its age. Before that
 # it waited for a human — and in practice sat for weeks, so the transitive
 # fixes it exists for did not reach `dev` either.
 #

@@ -37,7 +37,7 @@ version: 2
 # `target-branch` covers VERSION updates only. Security updates — the
 # advisory-driven ones — ignore it and always open against the **default
 # branch**, and there is no setting that changes that; the only lever is which
-# branch is the default. A cargo security PR once landed on
+# branch is the default. Observed on huginn.io#51: a cargo security PR landed on
 # `main` while every version update went to `dev`, and the branch name gives it
 # away — `dependabot/cargo/cargo-…` with no `/dev/` segment, where a version
 # update reads `dependabot/docker/dev/docker-…`.
@@ -51,9 +51,9 @@ version: 2
 # the *default* branch — `main` — and that breaks the branching model in both
 # directions. A bump merged straight into `main` is a change `dev` never saw, so
 # the next `dev → main` release PR silently reverts it; and it reaches `main`
-# without the review path everything else goes through. A codeql-action bump once
-# landed on `main` just after a release. The next release PR would have
-# downgraded it.
+# without the review path everything else goes through. muninn.io hit exactly
+# that: a codeql-action bump landed on `main` right after its v0.1.0, and the
+# 0.1.1 release PR would have downgraded it back.
 #
 # Note: Dependabot uses `dependabot/*` branch names, which auto-pr.yml leaves
 # alone (see its branches-ignore).
@@ -75,13 +75,13 @@ updates:
     # only). Widening it to `dependency-type: all` was tried and reverted: with
     # transitive crates in scope the updater bumped `syn` 3.0.0 -> 3.0.3 but
     # left `serde_derive`'s internal reference pointing at 3.0.0, producing a
-    # lockfile that `cargo test --locked` refuses.
+    # lockfile that `cargo test --locked` refuses (see #33, repaired in #36).
     # A broken lockfile every week costs more than the stale transitives it was
     # meant to fix.
     #
     # The transitives are covered elsewhere: lockfile-maintenance.yml runs a
     # full `cargo update` every week, which Cargo resolves as one graph and so
-    # avoids that inconsistency. It used to read "security updates
+    # cannot produce #33's inconsistency. It used to read "security updates
     # reach transitive crates regardless", and that was only half true — they do
     # for an advisory in the GitHub Advisory Database, which is what Dependabot
     # reads. On 2026-10-25 five of nine RustSec advisories against this tree
@@ -89,7 +89,7 @@ updates:
     #
     # The failure that motivated widening it — `serde` 1.0.229 requiring an
     # exact `serde_core =1.0.229`, which aborted the whole grouped job — was
-    # resolved by bumping serde in the lockfile by hand. Should that
+    # resolved by bumping serde in the lockfile by hand (#35). Should that
     # exact-pin failure return on a future serde release, it is a
     # dependabot-core bug in the cargo updater and belongs upstream, not here.
     groups:

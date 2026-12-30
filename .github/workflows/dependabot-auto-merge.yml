@@ -82,6 +82,7 @@ jobs:
       # Left alone, such a PR merges a lockfile into `main` that `dev` has never
       # seen, and the next `dev → main` release merge reverts it — silently,
       # because a revert of a dependency bump looks like any other diff.
+      # huginn.io#51 was exactly that.
       #
       # Recognised by its base branch alone. Every ecosystem in dependabot.yml
       # sets `target-branch: dev`, so a Dependabot PR against `main` is a
@@ -92,7 +93,7 @@ jobs:
       # fired. fetch-metadata fills `ghsa-id` only with `alert-lookup: true`
       # *and* a token that can read Dependabot alerts, which `GITHUB_TOKEN`
       # cannot; this workflow had neither, so the output was always empty and
-      # the step always skipped. A resolver
+      # the step always skipped. Observed on huginn.io#111: a hickory-resolver
       # security update sat on `main` for weeks, its run logging an empty
       # `outputs.ghsa-id`. The base branch needs no lookup and no credential.
       #
@@ -111,7 +112,8 @@ jobs:
           # Retargeting alone is not enough, and this is the part to understand
           # before trusting it. Dependabot resolved the manifest against `main`,
           # so the branch carries `main`'s idea of the lockfile. Against a `dev`
-          # that has moved on, that can downgrade a crate already fixed on dev.
+          # that has moved on, that can be a DOWNGRADE — #51 proposed
+          # rustls-webpki 0.103.10 while dev already carried 0.103.13.
           #
           # `recreate` rebuilds the branch from scratch against the PR's base,
           # which is now dev. If the advisory is already fixed there, Dependabot
@@ -155,10 +157,10 @@ jobs:
       # it and run with the registry token on the next push. What that code then
       # does is not hypothetical: in March 2025 a compromised
       # tj-actions/changed-files dumped the secrets of every job that ran it
-      # into the log. Two updates once merged unread.
+      # into the log. #46 and #48 were merged here by github-actions, unread.
       #
       # Recognised by the branch, `dependabot/github_actions/…`: that is the
-      # spelling Dependabot uses for it, and it does not depend on
+      # spelling Dependabot uses for it (see #113), and it does not depend on
       # how fetch-metadata spells the ecosystem.
       #
       # GitHub's own actions, `actions/*` and `github/*`, are the exception,
@@ -179,8 +181,8 @@ jobs:
       #
       # A Docker bump is classified here rather than by fetch-metadata, which
       # gets it wrong when `FROM` carries a tag and a digest: `null` or
-      # `semver-major` for `rust` moving one minor. Two green updates stalled
-      # for that reason, one for 26 days. Read from the
+      # `semver-major` for `rust` moving one minor. #132 and #100 were green
+      # and never merged for that reason, #132 for 26 days. Read from the
       # Dockerfile's own diff instead, as data — nothing in it is executed:
       #
       #   same image, digest only               → patch (a rebuilt base image)

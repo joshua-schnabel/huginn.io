@@ -45,7 +45,8 @@ commit = os.environ.get("COMMIT", "")
 #
 # Stripping here rather than asking the caller for CARGO_TERM_COLOR=never: the
 # input is a captured log, and a parser that only works on logs captured a
-# particular way breaks on the next caller.
+# particular way is a parser that breaks on the next caller. muninn.io fixed
+# this in its own release path first; this is the same fix.
 ansi_re = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
 # One suite = one `Running .../deps/<name>-<hash>` (or `Doc-tests <crate>`)
