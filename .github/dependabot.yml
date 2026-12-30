@@ -6,12 +6,12 @@ version: 2
 # ecosystems, so this is one PR for Rust crates, one for base images and two
 # for GitHub Actions (GitHub's own, third-party).
 #
-# The group includes major bumps too, so the PR really is "everything in one".
-# Interaction with dependabot-auto-merge.yml: that workflow only auto-merges
-# patch/minor, so a group PR that happens to include a major waits for manual
-# review — you review exactly when a breaking bump is present. Of the
-# github-actions groups only GitHub's own actions are auto-merged; third-party
-# actions run inside the jobs that hold credentials and wait for review.
+# Interaction with dependabot-auto-merge.yml: the groups hold patch and minor
+# bumps, which that workflow merges. A major gets a pull request of its own and
+# is assigned to the maintainer, so it holds nothing else back. Third-party
+# actions run inside the jobs that hold credentials; they are one group,
+# majors included, and assigned too, unless the update fixes a known
+# vulnerability (scripts/action-update.sh).
 #
 # Security updates (advisory-driven) are intentionally NOT grouped — Dependabot
 # still opens those as their own PRs so an urgent CVE fix isn't held back.
@@ -24,17 +24,20 @@ version: 2
 # (an attacker can simply wait it out); only a required review does.
 # Two things worth knowing about it:
 #   - It applies to *version* updates only. Security updates are exempt by
-#     design, so a CVE fix is never delayed by this.
-#   - GitHub has applied a 3-day cooldown by default since 2026-07-14. Spelling
-#     it out changes no behaviour today; it makes the value explicit, reviewable
-#     and raisable in one place.
+#     design. dependabot-auto-merge.yml still waits until a crate is 48 hours
+#     old, and assigns a younger security update to the maintainer.
+#   - For crates it covers the version Dependabot picks, not the one that
+#     lands in Cargo.lock (dependabot-core#16428). In one update it picked
+#     thiserror 2.0.24 and locked 2.0.27, nine hours old. dependabot-auto-merge
+#     therefore checks the age of every crate itself.
+# Two days, not GitHub's default of three: decided on 2026-12-28.
 # `semver-*-days` is deliberately omitted: GitHub supports it for cargo but not
 # for github-actions, and a single value keeps both ecosystems on one rule.
 #
 # `target-branch` covers VERSION updates only. Security updates — the
 # advisory-driven ones — ignore it and always open against the **default
 # branch**, and there is no setting that changes that; the only lever is which
-# branch is the default. Observed on huginn.io#51: a cargo security PR landed on
+# branch is the default. A cargo security PR once landed on
 # `main` while every version update went to `dev`, and the branch name gives it
 # away — `dependabot/cargo/cargo-…` with no `/dev/` segment, where a version
 # update reads `dependabot/docker/dev/docker-…`.
@@ -48,9 +51,9 @@ version: 2
 # the *default* branch — `main` — and that breaks the branching model in both
 # directions. A bump merged straight into `main` is a change `dev` never saw, so
 # the next `dev → main` release PR silently reverts it; and it reaches `main`
-# without the review path everything else goes through. muninn.io hit exactly
-# that: a codeql-action bump landed on `main` right after its v0.1.0, and the
-# 0.1.1 release PR would have downgraded it back.
+# without the review path everything else goes through. A codeql-action bump once
+# landed on `main` just after a release. The next release PR would have
+# downgraded it.
 #
 # Note: Dependabot uses `dependabot/*` branch names, which auto-pr.yml leaves
 # alone (see its branches-ignore).
@@ -61,21 +64,24 @@ updates:
     target-branch: dev
     schedule:
       interval: weekly
+    # Above the default of five: majors waiting for the maintainer count too,
+    # and at the limit Dependabot stops proposing anything else.
+    open-pull-requests-limit: 20
     commit-message:
       prefix: chore
     cooldown:
-      default-days: 3
+      default-days: 2
     # Scope deliberately left at Dependabot's default (direct dependencies
     # only). Widening it to `dependency-type: all` was tried and reverted: with
     # transitive crates in scope the updater bumped `syn` 3.0.0 -> 3.0.3 but
     # left `serde_derive`'s internal reference pointing at 3.0.0, producing a
-    # lockfile that `cargo test --locked` refuses (see #33, repaired in #36).
+    # lockfile that `cargo test --locked` refuses.
     # A broken lockfile every week costs more than the stale transitives it was
     # meant to fix.
     #
     # The transitives are covered elsewhere: lockfile-maintenance.yml runs a
     # full `cargo update` every week, which Cargo resolves as one graph and so
-    # cannot produce #33's inconsistency. It used to read "security updates
+    # avoids that inconsistency. It used to read "security updates
     # reach transitive crates regardless", and that was only half true — they do
     # for an advisory in the GitHub Advisory Database, which is what Dependabot
     # reads. On 2026-10-25 five of nine RustSec advisories against this tree
@@ -83,18 +89,23 @@ updates:
     #
     # The failure that motivated widening it — `serde` 1.0.229 requiring an
     # exact `serde_core =1.0.229`, which aborted the whole grouped job — was
-    # resolved by bumping serde in the lockfile by hand (#35). Should that
+    # resolved by bumping serde in the lockfile by hand. Should that
     # exact-pin failure return on a future serde release, it is a
     # dependabot-core bug in the cargo updater and belongs upstream, not here.
     groups:
+      # Patch and minor only. A major bump matches no group and gets a pull
+      # request of its own: it waits for the maintainer, and in the group it
+      # would hold everything else back with it.
       cargo:
         patterns: ["*"]
+        update-types: [minor, patch]
 
   # ── GitHub Actions pinned in .github/workflows ────────────────────────────
   # Two groups, decided by the maintainer on 2026-12-17. GitHub's own actions
   # (`actions/*`, `github/*`) are auto-merged like crates — their publisher is
   # the platform the pipeline already trusts with every secret. Third-party
-  # actions stay a review: some run in jobs that hold credentials, and a
+  # actions stay a review, except a fix for a known vulnerability
+  # (scripts/action-update.sh): some run in jobs that hold credentials, and a
   # compromised release would run there unread. A dependency matches the first
   # group whose pattern fits, so the order matters.
   #
@@ -105,15 +116,23 @@ updates:
     target-branch: dev
     schedule:
       interval: monthly
+    # Above the default of five: majors waiting for the maintainer count too,
+    # and at the limit Dependabot stops proposing anything else.
+    open-pull-requests-limit: 20
     commit-message:
       prefix: chore
     cooldown:
-      default-days: 3
+      default-days: 2
     groups:
+      # Majors get a pull request each, as for crates.
       github-owned:
         patterns: ["actions/*", "github/*"]
+        update-types: [minor, patch]
+      # Excluded by name: a major bump of GitHub's own matches no type above
+      # and would otherwise fall through into this group.
       third-party:
         patterns: ["*"]
+        exclude-patterns: ["actions/*", "github/*"]
 
   # ── The Dockerfile's base images ──────────────────────────────────────────
   # The `rust:*-slim` builder and the `gcr.io/distroless/cc-*` runtime. The
@@ -135,10 +154,14 @@ updates:
     target-branch: dev
     schedule:
       interval: weekly
+    # Above the default of five: majors waiting for the maintainer count too,
+    # and at the limit Dependabot stops proposing anything else.
+    open-pull-requests-limit: 20
     commit-message:
       prefix: chore
     cooldown:
-      default-days: 3
+      default-days: 2
     groups:
       docker:
         patterns: ["*"]
+        update-types: [minor, patch]

@@ -122,6 +122,10 @@ impl RetryQueue {
                 // queue in between. A genuinely unreachable invariant, kept as a
                 // panic rather than an error branch that no test could reach and
                 // no reader could verify.
+                #[expect(
+                    clippy::expect_used,
+                    reason = "front() was Some under the same lock, so the queue is not empty"
+                )]
                 let b = inner.batches.pop_front().expect("front was just checked");
                 inner.bytes -= b.len();
                 self.stats

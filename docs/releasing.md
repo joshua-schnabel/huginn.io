@@ -48,6 +48,11 @@ itself, listing the crates and base images that moved. Anything else on `dev`
 waits for a release you start, and the run log says what it waited for. A
 failure on the way is reported by `watchdog.yml`.
 
+**Without you, sooner.** When `dev` fixes a vulnerability that the published
+release still has, `security-release.yml` starts the same patch release at once
+instead of on Friday, under the same conditions. A finished but unreleased
+feature on `dev` holds it, and the watchdog says so.
+
 ---
 
 ## Manual release (`dev → main`)

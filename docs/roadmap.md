@@ -64,13 +64,14 @@ The goal, set by the maintainer on 2026-12-17: the project keeps itself current,
 and a person is involved only when something is wrong. Most of what kept it
 from doing so has been built: gates into `dev` that fail only on what a change
 introduces, Docker bumps classified from the Dockerfile, the lockfile PR
-auto-merged after a cooldown, deprecations as warnings, a daily watchdog issue,
+auto-merged with a 48-hour wait, deprecations as warnings, a daily watchdog issue,
 a daily scan of the published images, a weekly automatic patch release, and
 GitHub's own actions auto-merged. [`workflows.md`](workflows.md) has each.
 What is left:
 
-- [ ] **Watch the first cycles.** The scheduled parts — the lockfile cooldown,
-  the watchdog, the image scan, the automatic release — run from `main` and so
+- [ ] **Watch the first cycles.** The scheduled parts — the lockfile update,
+  the security updates and release, the watchdog, the image scan, the automatic
+  release — run from `main` and so
   start with the first release that contains them. Check the first weekly cycle
   end to end: a Dependabot merge, the lockfile merge, Friday's release, and a
   watchdog issue that opens and closes.

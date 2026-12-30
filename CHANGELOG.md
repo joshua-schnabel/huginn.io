@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Known vulnerabilities are repaired and released without waiting for the week.** `security-updates.yml` checks `dev` every 12 hours against RustSec and Trivy and opens a signed, auto-merging pull request that moves only the affected crates or the base image's digest; a critical fix does not wait 48 hours. Once `dev` fixes something the published release still has, `security-release.yml` starts the patch release at once instead of on Friday.
+- **A work branch can publish a test image.** `ci.yml` started by hand on a `feature/`, `fix/` or `chore/` branch with `image: true` pushes `ghcr.io/…:<version>-<branch>-<hash>` after both gates, with the run's own token and no provenance.
+- **CI enforces the code rules.** `cargo lint-code` fails the `check` job on `unwrap()`, `expect()`, `panic!` or `unsafe` outside tests; the two argued invariants carry `#[expect(…, reason = "…")]`.
+
+### Changed
+
+- **Every update waits 48 hours, except a critical fix.** The weekly lockfile update lets Cargo pass over younger releases and merges by itself once its checks pass, instead of waiting three days after it was opened; a Dependabot crate update merges only once every crate it adds to `Cargo.lock` is 48 hours old; a major gets a pull request of its own; a third-party action update that fixes a known vulnerability is auto-merged once `scripts/action-update.sh` confirms it; and what waits for the maintainer is assigned to them. The jobs that sign a maintenance commit first check it against the current `dev`.
+- **The Distroless base image is pinned as `latest@sha256:…`**, so the security update job can find a newer digest of the same tag.
+- **The pipeline follows pipeline-template `99d0177`.** The agent rules say when to sync with it again, and the Docker Hub token deviation is gone because the standard now asks only for what Docker Hub offers.
+
 ### Fixed
 
 - **The watchdog no longer stops on a suppression file without a dated entry.** It took the expiry dates out with a second `grep`, which answers 1 on empty input, and under pipefail that ended the run red on the best state there is: nothing left that expires. `sed` takes the date out now. Both files carry dated entries today, so it had not shown yet.

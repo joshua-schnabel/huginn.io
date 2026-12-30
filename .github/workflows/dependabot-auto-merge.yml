@@ -1,13 +1,17 @@
 name: Dependabot
 
-# Two things, in one file and one job on purpose: they act on the same event and
-# the second depends on what the first did, so separate workflows would race.
+# Three things, in one file and one job on purpose: they act on the same event
+# and each depends on what the one before did, so separate workflows would race.
 #
 #   1. retarget  — move a security update off `main` and onto `dev`
 #   2. auto-merge — queue patch/minor bumps once the required checks are green
-#                   (crates, base images, and GitHub's own actions)
+#                   (crates, base images, GitHub's own actions, and anybody
+#                   else's if the update fixes a known vulnerability)
+#   3. assign     — whatever is left waits for the maintainer, and says so
 #
-# Auto-merge only ever touches patch/minor — and the grouped patch/minor PR.
+# Auto-merge only ever touches patch/minor, and only crates and actions that are
+# at least 48 hours old. The one exception: a fix for a critical vulnerability
+# in one of GitHub's own actions.
 # Major bumps stay open for review: CI green does not prove a major has no
 # breaking runtime behaviour the tests miss.
 #
@@ -17,20 +21,52 @@ name: Dependabot
 
 on: pull_request
 
-# For Dependabot-triggered runs the token is read-only by default; elevate it so
-# `gh pr edit` and `gh pr merge --auto` work.
-permissions:
-  contents: write
-  pull-requests: write
+# Nothing by default. The elevation is declared on the job that needs it: a
+# workflow-wide grant is inherited by whatever job is added next.
+permissions: {}
+
+# One run per PR, the newest. An older one, still looking up crates, could
+# otherwise finish last and undo what the newer one decided.
+concurrency:
+  group: dependabot-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   dependabot:
     name: Retarget and auto-merge
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # For Dependabot-triggered runs the token is read-only by default; elevate it
+    # so `gh pr edit` and `gh pr merge --auto` work.
+    permissions:
+      contents: write
+      pull-requests: write
     # Only act on Dependabot's own PRs.
     if: github.event.pull_request.user.login == 'dependabot[bot]'
     steps:
+      # First, before anything that can fail. Auto-merge survives a push by an
+      # account with write access, Dependabot's included, so one enabled for an
+      # earlier commit would merge this one unchecked. Step 2 enables it again
+      # if this commit qualifies.
+      - name: Take back an auto-merge enabled for an earlier commit
+        if: github.event.pull_request.base.ref == 'dev'
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pr=$(gh pr view "$PR_URL" --json headRefOid,autoMergeRequest)
+          if [ "$(jq -r .headRefOid <<< "$pr")" != "$HEAD_SHA" ]; then
+            echo "The PR has moved on; its newer run decides."; exit 0
+          fi
+          by=$(jq -r '.autoMergeRequest.enabledBy.login // empty' <<< "$pr")
+          if [ -z "$by" ]; then exit 0; fi
+          gh pr merge --disable-auto "$PR_URL"
+          # The maintainer's own approval is not taken back in silence.
+          if [ "$by" = "$GITHUB_REPOSITORY_OWNER" ]; then
+            gh pr comment "$PR_URL" --body "Dependabot changed this update after you enabled auto-merge, so it is off again. Look at the new commit, then enable it once more."
+          fi
+
       - name: Fetch Dependabot metadata
         id: meta
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
@@ -46,7 +82,6 @@ jobs:
       # Left alone, such a PR merges a lockfile into `main` that `dev` has never
       # seen, and the next `dev → main` release merge reverts it — silently,
       # because a revert of a dependency bump looks like any other diff.
-      # huginn.io#51 was exactly that.
       #
       # Recognised by its base branch alone. Every ecosystem in dependabot.yml
       # sets `target-branch: dev`, so a Dependabot PR against `main` is a
@@ -57,7 +92,7 @@ jobs:
       # fired. fetch-metadata fills `ghsa-id` only with `alert-lookup: true`
       # *and* a token that can read Dependabot alerts, which `GITHUB_TOKEN`
       # cannot; this workflow had neither, so the output was always empty and
-      # the step always skipped. Observed on huginn.io#111: a hickory-resolver
+      # the step always skipped. A resolver
       # security update sat on `main` for weeks, its run logging an empty
       # `outputs.ghsa-id`. The base branch needs no lookup and no credential.
       #
@@ -76,8 +111,7 @@ jobs:
           # Retargeting alone is not enough, and this is the part to understand
           # before trusting it. Dependabot resolved the manifest against `main`,
           # so the branch carries `main`'s idea of the lockfile. Against a `dev`
-          # that has moved on, that can be a DOWNGRADE — #51 proposed
-          # rustls-webpki 0.103.10 while dev already carried 0.103.13.
+          # that has moved on, that can downgrade a crate already fixed on dev.
           #
           # `recreate` rebuilds the branch from scratch against the PR's base,
           # which is now dev. If the advisory is already fixed there, Dependabot
@@ -108,10 +142,11 @@ jobs:
       # `base.ref == 'dev'` is what keeps a just-retargeted PR out: at this
       # point the event payload still says `main`.
       #
-      # Third-party GitHub Actions updates are never auto-merged. An action is code that
+      # Third-party GitHub Actions updates wait for the maintainer, unless they
+      # fix a known vulnerability. An action is code that
       # runs inside the jobs that hold credentials — `push` and `publish` with
       # DOCKERHUB_TOKEN; `tag`, `prepare-dev` and `release-dispatch` with the
-      # release app's key; lockfile-maintenance's `propose` and `enable` with
+      # release app's key; lockfile-maintenance's `propose` with
       # the maintenance app's — while a crate or a base image only ever runs in jobs that hold
       # none. SHA
       # pinning does not help against a malicious new release, because
@@ -120,10 +155,10 @@ jobs:
       # it and run with the registry token on the next push. What that code then
       # does is not hypothetical: in March 2025 a compromised
       # tj-actions/changed-files dumped the secrets of every job that ran it
-      # into the log. #46 and #48 were merged here by github-actions, unread.
+      # into the log. Two updates once merged unread.
       #
       # Recognised by the branch, `dependabot/github_actions/…`: that is the
-      # spelling Dependabot uses for it (see #113), and it does not depend on
+      # spelling Dependabot uses for it, and it does not depend on
       # how fetch-metadata spells the ecosystem.
       #
       # GitHub's own actions, `actions/*` and `github/*`, are the exception,
@@ -131,9 +166,11 @@ jobs:
       # platform that already holds every secret this pipeline has, so reading
       # their diff buys little, and a person reviewing every one was what kept
       # updates from flowing. dependabot.yml groups them apart from the rest.
-      # Recognised from fetch-metadata's dependency names, every one of which
-      # has to be GitHub's — not from the group's branch name, which says
-      # nothing about a security update opened for a single action.
+      #
+      # The other exception, of 2026-12-28: an update that fixes a known
+      # vulnerability, 48 hours after its publication. Staying on the vulnerable
+      # version is then the greater risk. scripts/action-update.sh decides both
+      # from the diff and GitHub's API.
       #
       # The merge GitHub performs later counts as GITHUB_TOKEN's, because this
       # token enabled it, so the push to `dev` starts no workflow. A Dependabot
@@ -142,8 +179,8 @@ jobs:
       #
       # A Docker bump is classified here rather than by fetch-metadata, which
       # gets it wrong when `FROM` carries a tag and a digest: `null` or
-      # `semver-major` for `rust` moving one minor. #132 and #100 were green
-      # and never merged for that reason, #132 for 26 days. Read from the
+      # `semver-major` for `rust` moving one minor. Two green updates stalled
+      # for that reason, one for 26 days. Read from the
       # Dockerfile's own diff instead, as data — nothing in it is executed:
       #
       #   same image, digest only               → patch (a rebuilt base image)
@@ -216,33 +253,148 @@ jobs:
           echo "fetch-metadata said '$META_TYPE'; the Dockerfile says semver-$type"
           echo "update-type=version-update:semver-$type" >> "$GITHUB_OUTPUT"
 
-      - name: Are all the actions GitHub's own?
+      # The script is the base commit's: `dev`'s, whatever the PR contains. Read
+      # through the API rather than checked out, because this file is the PR's own:
+      # an action used here would already run in the version the PR proposes.
+      - name: May these actions move unattended?
         id: actions
-        if: startsWith(github.event.pull_request.head.ref, 'dependabot/github_actions/')
+        if: >-
+          github.event.pull_request.base.ref == 'dev' &&
+          startsWith(github.event.pull_request.head.ref, 'dependabot/github_actions/')
         env:
-          NAMES: ${{ steps.meta.outputs.dependency-names }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          owned=true
-          IFS=',' read -ra names <<< "$NAMES"
-          [ "${#names[@]}" -gt 0 ] || owned=false
-          for name in "${names[@]}"; do
-            name=${name# }
-            case $name in
-              actions/*|github/*) echo "GitHub's own: $name" ;;
-              *) echo "Third-party, left for review: $name"; owned=false ;;
-            esac
-          done
-          echo "github-owned=$owned" >> "$GITHUB_OUTPUT"
+          gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/${GITHUB_REPOSITORY}/contents/scripts/action-update.sh?ref=$BASE_SHA" > "$RUNNER_TEMP/action-update.sh"
+          gh pr diff "$PR_URL" > "$RUNNER_TEMP/actions.diff"
+          seen=$(gh api "repos/${GITHUB_REPOSITORY}/commits/$HEAD_SHA" --jq .commit.committer.date)
+          bash "$RUNNER_TEMP/action-update.sh" "$RUNNER_TEMP/actions.diff" "$seen"
 
-      - name: Enable auto-merge (patch/minor; of the actions, GitHub's own only)
+      # Dependabot's cooldown covers the version it picks, not the one that
+      # lands in Cargo.lock: it runs `cargo update -p <crate>`, which takes the
+      # newest (dependabot-core#16428). In one update it picked thiserror
+      # 2.0.24, and the lockfile got 2.0.27, nine hours old. Its security
+      # updates have no cooldown at all. So every crate version the PR adds to
+      # Cargo.lock is looked up here.
+      #
+      # A PR with a younger crate is not queued yet. dev-catchup.yml reruns this
+      # workflow once, 48 hours later, when every crate in it is old enough. A
+      # security update is assigned to the maintainer in the meantime, because
+      # a critical one should not wait.
+      #
+      # The lockfiles are read as data. The date is crates.io's own, from its
+      # index; a crate without one, or a failed lookup, fails the job.
+      - name: Is every crate at least 48 hours old?
+        id: age
+        if: >-
+          github.event.pull_request.base.ref == 'dev' &&
+          startsWith(github.event.pull_request.head.ref, 'dependabot/cargo/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          crates() {
+            gh api "repos/${GITHUB_REPOSITORY}/contents/Cargo.lock?ref=$1" \
+                -H 'Accept: application/vnd.github.raw' \
+              | awk '/^\[\[package\]\]/ { n = ""; v = "" }
+                     /^name = /    { n = $3; gsub(/"/, "", n) }
+                     /^version = / { v = $3; gsub(/"/, "", v) }
+                     /^source = "(registry|sparse)\+/ { print n "\t" v }' \
+              | sort -u
+          }
+          crates "$BASE_SHA" > "$RUNNER_TEMP/base"
+          crates "$HEAD_SHA" > "$RUNNER_TEMP/head"
+          limit=$(date -u -d '48 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          young=0
+          while IFS=$'\t' read -r name version; do
+            if ! [[ $name =~ ^[A-Za-z0-9_-]+$ && $version =~ ^[0-9A-Za-z.+-]+$ ]]; then
+              echo "::error::Cargo.lock names something that is not a crate version"; exit 1
+            fi
+            # The index's own layout: 1/a, 2/ab, 3/a/abc, ab/cd/abcd…
+            lower=${name,,}
+            case ${#lower} in
+              1) path=1/$lower ;;
+              2) path=2/$lower ;;
+              3) path=3/${lower:0:1}/$lower ;;
+              *) path=${lower:0:2}/${lower:2:2}/$lower ;;
+            esac
+            index=$(curl -fsS --max-time 30 --retry 3 "https://index.crates.io/$path")
+            published=$(jq -r --arg v "$version" 'select(.vers == $v) | .pubtime // empty' <<< "$index")
+            if ! [[ $published =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$ ]]; then
+              echo "::error::no publication date for $name $version"; exit 1
+            fi
+            if [[ $published > $limit ]]; then
+              echo "Younger than 48 hours: $name $version ($published)"
+              young=1
+            fi
+          done < <(comm -13 "$RUNNER_TEMP/base" "$RUNNER_TEMP/head")
+          echo "young=$young" >> "$GITHUB_OUTPUT"
+
+      - name: Enable auto-merge
+        id: queue
         if: >-
           github.event.pull_request.base.ref == 'dev' &&
           (!startsWith(github.event.pull_request.head.ref, 'dependabot/github_actions/') ||
-           steps.actions.outputs.github-owned == 'true') &&
+           steps.actions.outputs.verdict == 'queue') &&
+          (!startsWith(github.event.pull_request.head.ref, 'dependabot/cargo/') ||
+           steps.age.outputs.young == '0') &&
           contains(fromJSON('["version-update:semver-patch","version-update:semver-minor"]'),
                    steps.docker.outputs.update-type || steps.meta.outputs.update-type)
+        # `--match-head-commit`: what was judged above is what merges.
+        #
+        # For an action this works only while a required check is still running.
+        # Otherwise `gh` merges directly, and GitHub refuses GITHUB_TOKEN a merge
+        # that changes a workflow; an auto-merge it carries out itself later is
+        # allowed. dev-catchup.yml therefore starts CI again first.
         run: gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # ── 3. What is left waits for the maintainer ──────────────────────────
+      # Assigned rather than only left open: GitHub notifies an assignee, by
+      # mail if the account is set up for it. Once per PR. A routine crate bump
+      # or an action that is merely too young is not assigned; it resolves itself.
+      # A run whose checks failed is: otherwise nobody would hear of it for days.
+      #
+      # The text says what kind of decision it is and never which vulnerability
+      # an update fixes. A security update is recognised by the comment the
+      # retarget step above left on it.
+      - name: Assign what needs a decision to the maintainer
+        if: "!cancelled() && github.event.pull_request.base.ref == 'dev' && steps.queue.outcome != 'success'"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.number }}
+          STATUS: ${{ job.status }}
+          ACTIONS: ${{ steps.actions.outputs.verdict }}
+          YOUNG: ${{ steps.age.outputs.young }}
+          TYPE: ${{ steps.docker.outputs.update-type || steps.meta.outputs.update-type }}
+        run: |
+          issue="repos/${GITHUB_REPOSITORY}/issues/${PR}"
+          security=$(gh api --paginate "$issue/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("Retargeted from"))) | .id')
+          if [ "$STATUS" != success ]; then
+            reason="The run that decides about it failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          elif [ "$ACTIONS" = review ]; then
+            reason="It updates a workflow action in a way that needs a decision; the run's log says why: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          elif [[ $TYPE != version-update:semver-patch && $TYPE != version-update:semver-minor ]]; then
+            reason="It is a major update, or one that could not be classified as patch or minor."
+          elif [ "$YOUNG" = 1 ] && [ -n "$security" ]; then
+            reason="It is a security update that is less than 48 hours old. Merge it now if it is critical."
+          else
+            echo "Younger than 48 hours; dev-catchup.yml has it looked at again."; exit 0
+          fi
+          assigned=$(gh api "$issue" --jq '.assignees | length')
+          if [ "$assigned" != 0 ]; then
+            echo "Already assigned."; exit 0
+          fi
+          # The comment first: if one of the two fails, the next run finds the PR
+          # unassigned and does both again.
+          gh api -X POST "$issue/comments" -f "body=This update waits for you. $reason" --silent
+          gh api -X POST "$issue/assignees" -f "assignees[]=${GITHUB_REPOSITORY_OWNER}" --silent

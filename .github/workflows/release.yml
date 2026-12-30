@@ -32,9 +32,8 @@ name: Release
 #
 # The same GITHUB_TOKEN rule is why ci.yml's `tag` job pushes the tag with a
 # release-app token: GitHub does not start a workflow from an event that
-# GITHUB_TOKEN created, so a tag pushed with it fires nothing here. muninn.io shipped with the same wiring and
-# its v0.1.0 got its image, its mirror and its tag, and no Release at all,
-# because of exactly that.
+# GITHUB_TOKEN created. A release once published its image, mirror and tag
+# but never created a GitHub Release because the tag used that token.
 #
 # workflow_dispatch is the way back in when that happens — and the way to rebuild
 # a Release whose run failed halfway. It takes an existing tag and does the same
@@ -667,7 +666,7 @@ jobs:
           # is created (or moved) to the result.
           bash scripts/push-signed.sh "$BR"
 
-          if [ "$(gh pr list --head "$BR" --base dev --json number --jq length)" = "0" ]; then
+          if [ "$(gh pr list --head "$BR" --base dev --json isCrossRepository --jq '[.[] | select(.isCrossRepository | not)] | length')" = "0" ]; then
             # The branch is pushed either way, so the work is never lost.
             gh pr create --base dev --head "$BR" \
               --title "chore: prepare next cycle after v${V}" \

@@ -115,6 +115,7 @@ integration suite, the release version stamp, the release test report),
 ```bash
 cargo fmt --all -- --check                                   # format
 cargo clippy --workspace --all-targets --all-features -- -D warnings -W deprecated
+cargo lint-code                                              # no unwrap/expect/panic/unsafe outside tests
 cargo test --workspace --locked
 cargo deny check                                             # advisories, licences, bans, sources
 cargo cov-ci                                                 # coverage, with the floor --fail-under-lines sets
@@ -122,7 +123,7 @@ cargo build --release --locked
 ```
 
 Aliases for all of these are in `.cargo/config.toml` (`cargo fmt-check`,
-`cargo lint`, `cargo t-all`, `cargo audit-all`, `cargo cov-ci`).
+`cargo lint`, `cargo lint-code`, `cargo t-all`, `cargo audit-all`, `cargo cov-ci`).
 
 Run locally: `cargo dev` (example config) or `cargo dev-json`. The web UI has
 **no CLI flag** — `HUGINN_UI_ENABLED=true cargo dev`, and see §6.
@@ -213,7 +214,9 @@ back.
   (`fails_on_timeout`), not `test_*` or `should_*`.
 - **No `unwrap()` / `expect()` / `panic!` in non-test code.** Return a `Result`
   and propagate with `?`. Panics are for tests and genuinely unreachable
-  invariants, with a comment saying why.
+  invariants, with a comment saying why and
+  `#[expect(clippy::expect_used, reason = "…")]` at the statement —
+  `cargo lint-code` fails CI on any other.
 - Small, single-purpose functions; tight crate surfaces (`pub` only what other
   crates need).
 - Doc-comment (`///`) public items. Comments explain the **why**, not the what.
@@ -323,6 +326,12 @@ probe result path, the listeners, the container or the pipeline. This
 repository is public: an unfixed CRITICAL or HIGH finding goes to the
 maintainer and into a private security advisory, never into a commit, PR or
 issue before a release contains the fix.
+
+**Pipeline standard.** After every release, whenever
+`.github/pipeline-profile.yml`'s `standard:` is more than 30 days behind
+pipeline-template's `main`, and when the maintainer says the standard
+changed, run the `pipeline-sync` skill. It proposes one pull request and
+moves the marker.
 
 ---
 

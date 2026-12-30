@@ -206,8 +206,8 @@ secrets only to a job running on a ref its deployment rule admits.
 |---|---|---|---|
 | `registry` | `DOCKERHUB_TOKEN` | `dev`, `main` | `ci.yml` `push` and `publish` |
 | `release-tag` | `RELEASE_APP_PRIVATE_KEY` | `main` | `ci.yml` `tag` |
-| `release` | `RELEASE_APP_PRIVATE_KEY` | `main`, tags `v*.*.*` | `release-dispatch.yml`; `release.yml` `prepare-dev` |
-| `maintenance` | `MAINTENANCE_APP_PRIVATE_KEY` | `main` | `lockfile-maintenance.yml`, `tool-pins.yml` |
+| `release` | `RELEASE_APP_PRIVATE_KEY` | `main`, tags `v*.*.*` | `release-dispatch.yml`, also when `security-release.yml` calls it; `release.yml` `prepare-dev` |
+| `maintenance` | `MAINTENANCE_APP_PRIVATE_KEY` | `main` | `lockfile-maintenance.yml`, `security-updates.yml`, `tool-pins.yml` |
 
 Each job takes one environment, so each environment holds what its jobs need and
 nothing more. The tag push has an environment to itself because it is the one
@@ -597,15 +597,16 @@ create the environment and set the secret there first, check it arrived —
 repository secret. In the other order the jobs that need it fail until it is
 set again.
 
-**The `maintenance` environment** (Settings → Environments), for
-`lockfile-maintenance.yml`'s `propose` and `enable` jobs — not `update` or
-`recheck`, which install the toolchain and run without an environment — and
+**The `maintenance` environment** (Settings → Environments), for the job of
+`lockfile-maintenance.yml` and `security-updates.yml` that opens the PR — not
+the one that resolves or scans, which runs without an environment — and
 `tool-pins.yml`'s `propose`, not its `look`. Its
 deployment-branch rule allows **`main` only** —
 a scheduled run always starts from the default branch, so nothing legitimate is
 turned away, and a workflow file edited on a feature branch cannot reach the
-key. No required reviewers: the jobs run unattended, and the PR is merged after
-a three-day cooldown and a recheck rather than a review.
+key. No required reviewers: the jobs run unattended, and their PRs merge by
+themselves once the required checks pass — the 48-hour wait comes before the
+proposal, in Cargo and in the update scripts, not after it.
 
 | Kind | Name | Value |
 |---|---|---|
@@ -699,18 +700,27 @@ the account's other images too. What limits the risk:
 
 ## Dependencies
 
-Dependabot opens grouped PRs per ecosystem against `dev`, with a 3-day
-cooldown: cargo and docker weekly, github-actions monthly (below). `dependabot-auto-merge.yml`
-auto-merges patch and minor bumps of crates and base images — a base image's
-bump read from the Dockerfile's diff, because `fetch-metadata` misreads a
-`FROM` with tag and digest; a group containing
-a major waits for review, so you review exactly when a breaking bump is present.
-GitHub Actions updates come monthly, in two groups. **GitHub's own**
-(`actions/*`, `github/*`) are auto-merged like crates; **third-party actions
-always wait for review**: an action runs inside the jobs that hold
-`DOCKERHUB_TOKEN` and the release app's key, and a compromised release would
-otherwise run there unread. Security updates are not grouped and not delayed by
-the cooldown.
+Every update waits 48 hours unless it fixes a critical vulnerability — the
+policy of the pipeline standard (its ADR-0006), decided on 2026-12-28.
+Dependabot opens grouped PRs per ecosystem against `dev`, with a 2-day
+cooldown: cargo and docker weekly, github-actions monthly (below). A major gets
+a PR of its own and waits for review. `dependabot-auto-merge.yml` auto-merges
+patch and minor bumps of crates and base images — a crate PR only once every
+crate it adds to `Cargo.lock` is 48 hours old, because the cooldown covers only
+the version Dependabot picks; a base image's bump read from the Dockerfile's
+diff, because `fetch-metadata` misreads a `FROM` with tag and digest. GitHub
+Actions updates come monthly, in two groups. **GitHub's own** (`actions/*`,
+`github/*`) are auto-merged like crates; **third-party actions wait for review**:
+an action runs inside the jobs that hold `DOCKERHUB_TOKEN` and the release app's
+key, and a compromised release would otherwise run there unread. The exception
+is a patch or minor that fixes a known vulnerability, which
+`scripts/action-update.sh` confirms from the Advisory Database before it is
+queued. What waits for the maintainer is assigned to them.
+
+`security-updates.yml` checks `dev` every 12 hours against RustSec and Trivy
+and moves only what a fixable critical or high finding affects; a critical fix
+does not wait. Once `dev` fixes something the published release still has,
+`security-release.yml` starts a patch release then, not on Friday.
 
 **Automatic patch releases.** Every Friday `release-dispatch.yml` releases a
 patch on its own when, since the last release, `Cargo.lock` or the
@@ -723,16 +733,15 @@ maintainer; so does every minor or major. Documentation, `.github/`,
 `main`'s credentialed workflows within a week without a human step, which the
 maintainer accepted with the decision on GitHub's own actions. The price,
 accepted on 2026-12-17: dependency code reaches the published image with nobody
-having read it. The cooldowns and the gates — strict on the release into
+having read it. The 48-hour waits and the gates — strict on the release into
 `main` — lower that risk; they do not recognise a well-disguised malicious
 crate.
 
 Dependabot's cargo updates reach **direct** dependencies only, and it learns of
 advisories from the GitHub Advisory Database, which does not carry every RustSec
 one. `lockfile-maintenance.yml` covers the rest: a weekly full `cargo update`,
-held to the MSRV floor, opened as one signed PR into `dev`, and auto-merged
-once its commit is three days old and a recheck finds no new advisory or yanked
-crate — `cargo update` has no cooldown of its own, so the wait comes after.
+held to the MSRV floor and to releases at least 48 hours old, opened as one
+signed PR into `dev` that merges by itself once the required checks pass.
 
 Dependabot does **not** update `container:` or `docker run` references
 (dependabot-core#5819), nor a `cargo install --version`. The Semgrep and

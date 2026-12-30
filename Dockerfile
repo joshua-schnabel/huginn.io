@@ -40,10 +40,13 @@ RUN find . -name "*.rs" -exec touch {} \; && cargo build --release --locked
 # Digest-pinned for the same reason as the builder, and it matters more here:
 # these bytes ship. `cc-debian12` has no version tag to speak of, so before this
 # the runtime layer was whatever the tag pointed at on the day of the build, and
-# two builds of one commit could differ. R4 in docs/risks.md makes keeping this
+# two builds of one commit could differ. `latest` stays in front of the digest
+# because it is what the digest was taken from: the security update job reads
+# the tag to find a newer digest of it, and the standard asks for tag@digest
+# (IMG-08). R4 in docs/risks.md makes keeping this
 # current an operational duty; Dependabot moves the digest, and the Trivy gate
 # is what says when it must.
-FROM gcr.io/distroless/cc-debian12@sha256:e5d81ddde149641e2a9ba55be4545bc125c67de07508b03ba4c22e6eb0ded5aa
+FROM gcr.io/distroless/cc-debian12:latest@sha256:e5d81ddde149641e2a9ba55be4545bc125c67de07508b03ba4c22e6eb0ded5aa
 
 COPY --from=builder /build/target/release/huginn /usr/local/bin/huginn
 COPY config/config.example.yaml /etc/huginn/config.yaml
