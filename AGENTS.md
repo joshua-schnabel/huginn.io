@@ -274,7 +274,9 @@ back.
   · `test/`. A branch that does not match the prefix is auto-deleted by
   `auto-pr.yml`. Open the PR into `dev` yourself — nothing opens it for you.
 - Flow: `feature/* → dev` (**squash**) → `main` (**merge commit**). No direct
-  pushes (§3).
+  pushes (§3). `main` changes only through `dev`, so a feature is merged into
+  `dev` only when it is finished. To try it out before, start `ci.yml` by hand
+  on its branch with `image: true`: that publishes a test image to ghcr.io.
 - **Conventional Commits:** `feat · fix · chore · docs · test · refactor · perf ·
   style`. End commit bodies with the `Co-Authored-By` trailer.
 - Commit messages explain **why**, and state what was verified. "Verified: X

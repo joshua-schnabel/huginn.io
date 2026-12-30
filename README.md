@@ -69,6 +69,7 @@ not need.
 
 ```bash
 docker run -d --name huginn \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
   -v ./config.yaml:/etc/huginn/config.yaml:ro \
   -v ./influx_token.txt:/run/secrets/influx_token:ro \
   jschnabel/huginn:latest

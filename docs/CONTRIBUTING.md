@@ -18,7 +18,9 @@ cargo lint-code         # no unwrap/expect/panic/unsafe outside tests
 cargo test --workspace
 cargo deny check        # supply-chain: licenses + CVEs
 
-# Commit and push, then open a PR against dev
+# Commit and push, then open a PR against dev — once the feature is finished.
+# Until then, a test image of the branch: Actions → CI → Run workflow on the
+# branch, with "publish a test image" ticked.
 ```
 
 ## Branching

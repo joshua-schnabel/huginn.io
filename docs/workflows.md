@@ -712,7 +712,9 @@ it checks `dev` out — but its job takes the `release` environment, which admit
 
 - **On the schedule, or when `security-release.yml` calls it**, the owner
   check is skipped — both run `main`'s copy of the file, which only a reviewed
-  merge changes — and
+  merge changes. Anyone who may start `security-release.yml`, `dev-catchup.yml`
+  included, can therefore start such a release; it is still only the patch the
+  checks below allow. Then
   `scripts/auto-release-check.sh` decides first, before any token is minted.
   It releases a patch only when, since the newest tag, `Cargo.lock`, the
   Dockerfile's `FROM` lines or `binary-pins.env` changed and every other changed file is on an
