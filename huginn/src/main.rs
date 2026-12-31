@@ -144,7 +144,8 @@ async fn run_healthcheck(cfg: &AppConfig) -> anyhow::Result<()> {
              Either enable it, or drop the HEALTHCHECK from your deployment."
         );
     }
-    huginn_web::health::check_health(cfg.health.port, HEALTHCHECK_TIMEOUT).await
+    huginn_web::health::check_health(cfg.health.port, HEALTHCHECK_TIMEOUT).await?;
+    Ok(())
 }
 
 /// Resolve when the OS asks the process to stop.

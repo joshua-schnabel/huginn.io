@@ -77,7 +77,10 @@ const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(3);
 /// Serve `app` on `listener` until the process ends.
 ///
 /// Replaces `axum::serve`, which cannot express either limit.
-pub(crate) async fn serve_with_limits(listener: TcpListener, app: Router) -> anyhow::Result<()> {
+pub(crate) async fn serve_with_limits(
+    listener: TcpListener,
+    app: Router,
+) -> crate::error::Result<()> {
     serve_with(listener, app, MAX_CONNECTIONS, HEADER_READ_TIMEOUT).await
 }
 
@@ -91,7 +94,7 @@ async fn serve_with(
     app: Router,
     max_connections: usize,
     header_read_timeout: Duration,
-) -> anyhow::Result<()> {
+) -> crate::error::Result<()> {
     let permits = Arc::new(Semaphore::new(max_connections));
 
     loop {

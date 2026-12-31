@@ -10,7 +10,6 @@ publish.workspace = true
 # Path only, no version requirement — see huginn/Cargo.toml for why.
 huginn-core = { path = "../huginn-core" }
 tokio = { workspace = true }
-anyhow = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 reqwest = { workspace = true }

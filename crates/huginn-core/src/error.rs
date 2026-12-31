@@ -16,9 +16,6 @@ pub enum HuginError {
 
     #[error("Secret file error at '{path}': {message}")]
     Secret { path: String, message: String },
-
-    #[error(transparent)]
-    Other(#[from] anyhow::Error),
 }
 
 pub type Result<T> = std::result::Result<T, HuginError>;
