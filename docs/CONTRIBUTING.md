@@ -14,10 +14,13 @@ git checkout -b feature/<your-description>
 # Make your changes, then:
 cargo fmt --all
 cargo clippy --all-targets --all-features -- -D warnings -W deprecated
+cargo lint-code         # no unwrap/expect/panic/unsafe outside tests
 cargo test --workspace
 cargo deny check        # supply-chain: licenses + CVEs
 
-# Commit and push, then open a PR against dev
+# Commit and push, then open a PR against dev — once the feature is finished.
+# Until then, a test image of the branch: Actions → CI → Run workflow on the
+# branch, with "publish a test image" ticked.
 ```
 
 ## Branching
@@ -67,7 +70,7 @@ Full testing guide (TDD workflow, coverage requirements, naming): **[testing.md]
 
 | Workflow | Trigger | What it checks |
 |---|---|---|
-| `ci.yml` | every PR · push → `dev`, `main` · dispatch | fmt · clippy · tests (stable + beta canary) · cargo-deny · coverage floor (`--fail-under-lines`, workspace lines) · image build · Trivy · system integration · **then** publish |
+| `ci.yml` | every PR · push → `dev`, `main` · dispatch | fmt · clippy · lint-code · tests (stable + beta canary) · cargo-deny · coverage floor (`--fail-under-lines`, workspace lines) · image build · Trivy · system integration · **then** publish |
 | `security.yml` | every PR · every push · dispatch | ShellCheck · actionlint · Semgrep SAST |
 
 Trivy lives in `ci.yml`, not in `security.yml`: it scans the exact image tarball
