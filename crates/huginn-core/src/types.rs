@@ -143,6 +143,26 @@ pub fn escape_control_chars(s: &str) -> String {
     out
 }
 
+/// The URL with any user name and password replaced by `***`.
+///
+/// A URL can carry credentials in its authority (`https://user:pass@host/`),
+/// and both URLs huginn takes — `influx.url` and an HTTP probe's target — are
+/// shown: in the log, the debug UI, the Prometheus labels and the InfluxDB
+/// tags. Refusing such a URL would break a configuration that loads today
+/// (`docs/versioning.md`), so it is used as written and shown masked; the
+/// config load warns about it. Only the authority is looked at, the part
+/// before the first `/`, `?` or `#` after the scheme, so an `@` in a path or a
+/// query is left alone.
+pub fn redact_url_userinfo(url: &str) -> String {
+    let start = url.find("://").map_or(0, |i| i + 3);
+    let rest = &url[start..];
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    match rest[..authority_end].rfind('@') {
+        Some(at) => format!("{}***{}", &url[..start], &rest[at..]),
+        None => url.to_string(),
+    }
+}
+
 /// `ProbeResult::timestamp` as RFC 3339 in UTC, byte for byte as `chrono` wrote it.
 ///
 /// The JSON console output carries this string, so the move off `chrono`
@@ -192,6 +212,24 @@ pub mod rfc3339_utc {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn redact_url_userinfo_masks_the_credentials_and_nothing_else() {
+        use super::redact_url_userinfo as r;
+        assert_eq!(
+            r("https://user:secret@example.com/health"),
+            "https://***@example.com/health"
+        );
+        assert_eq!(r("http://token@host:8086"), "http://***@host:8086");
+        assert_eq!(r("http://a:b@c@host/"), "http://***@host/");
+        assert_eq!(r("user:secret@host:8086/x"), "***@host:8086/x");
+        // An @ after the authority is not a credential.
+        assert_eq!(
+            r("https://example.com/a@b?c=d@e#f@g"),
+            "https://example.com/a@b?c=d@e#f@g"
+        );
+        assert_eq!(r("https://example.com"), "https://example.com");
+    }
+
     use super::*;
 
     #[test]

@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use huginn_core::config::ProbeConfig;
-use huginn_core::types::ProbeResult;
+use huginn_core::types::{redact_url_userinfo, ProbeResult};
 use reqwest::Client;
 
 use crate::{with_probe_timeout, Probe};
@@ -46,7 +46,7 @@ impl Probe for HttpProbe {
             Err(msg) => ProbeResult::failure(
                 &cfg.name,
                 cfg.probe_type.to_string(),
-                &cfg.target,
+                redact_url_userinfo(&cfg.target),
                 0.0,
                 msg.clone(),
             ),
@@ -68,11 +68,23 @@ pub async fn probe(cfg: &ProbeConfig, client: &Client) -> ProbeResult {
     let expected = cfg.expected_status.unwrap_or(200);
     let start = Instant::now();
     let probe_type = cfg.probe_type.to_string();
+    // The request uses the target as written; everything shown uses this. A
+    // URL with credentials in it would otherwise put them into the log, the
+    // debug UI, the Prometheus labels and the InfluxDB tags.
+    let shown = redact_url_userinfo(&cfg.target);
 
     let result = with_probe_timeout(
         cfg.timeout(),
         &format!("timeout after {}s", cfg.timeout_secs),
-        client.get(&cfg.target).send(),
+        // Without the URL: reqwest's error text repeats it, credentials included,
+        // and the result names the target already.
+        async {
+            client
+                .get(&cfg.target)
+                .send()
+                .await
+                .map_err(reqwest::Error::without_url)
+        },
     )
     .await;
     let elapsed = start.elapsed().as_secs_f64() * 1000.0;
@@ -81,18 +93,18 @@ pub async fn probe(cfg: &ProbeConfig, client: &Client) -> ProbeResult {
         Ok(resp) => {
             let status = resp.status().as_u16();
             if status == expected {
-                ProbeResult::success(&cfg.name, &probe_type, &cfg.target, elapsed, Some(status))
+                ProbeResult::success(&cfg.name, &probe_type, &shown, elapsed, Some(status))
             } else {
                 ProbeResult::failure(
                     &cfg.name,
                     &probe_type,
-                    &cfg.target,
+                    &shown,
                     elapsed,
                     format!("unexpected status {status}, expected {expected}"),
                 )
             }
         }
-        Err(msg) => ProbeResult::failure(&cfg.name, &probe_type, &cfg.target, elapsed, msg),
+        Err(msg) => ProbeResult::failure(&cfg.name, &probe_type, &shown, elapsed, msg),
     }
 }
 
@@ -145,6 +157,45 @@ mod tests {
 
         assert!(result.up);
         assert_eq!(result.status_code, Some(200));
+    }
+
+    #[tokio::test]
+    async fn credentials_in_the_target_are_used_but_never_shown() {
+        use wiremock::matchers::header;
+        let server = MockServer::start().await;
+        // Basic auth for user:hunter2 — the request must still carry it.
+        Mock::given(method("GET"))
+            .and(header("authorization", "Basic dXNlcjpodW50ZXIy"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+
+        let client = build_client().expect("test client");
+        let url = server.uri().replace("http://", "http://user:hunter2@");
+        let result = probe(&http_cfg(&url, Some(200)), &client).await;
+        assert!(
+            result.up,
+            "the credentials were not sent: {:?}",
+            result.error
+        );
+        assert!(
+            result.target.starts_with("http://***@127.0.0.1:"),
+            "got {}",
+            result.target
+        );
+
+        // And a failure's error text does not repeat them either.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let refused = probe(
+            &http_cfg(&format!("http://user:hunter2@127.0.0.1:{port}/"), Some(200)),
+            &client,
+        )
+        .await;
+        assert!(!refused.up);
+        let shown = format!("{} {}", refused.target, refused.error.unwrap_or_default());
+        assert!(!shown.contains("hunter2"), "got {shown}");
     }
 
     #[tokio::test]
