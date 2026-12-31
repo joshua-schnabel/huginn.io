@@ -335,3 +335,38 @@ async fn binary_executes_probes_and_reports_them() {
         "no probe result appeared within 15s — the scheduler never ran a probe"
     );
 }
+
+/// `docker stop` and systemd send SIGTERM. The built program must take it as
+/// a request to shut down — stop the probes, drain the writer, exit 0 — not
+/// die of it. Catching only SIGINT once lost every buffered result on each
+/// restart (AGENTS.md §6), and nothing but a signal sent to the real binary
+/// shows that the handler is installed. Unix only: Windows has no SIGTERM.
+#[cfg(unix)]
+#[tokio::test]
+async fn sigterm_shuts_the_binary_down_cleanly() {
+    let dir = tempfile::tempdir().unwrap();
+    let Running { child, .. } = start_huginn(dir.path()).await;
+
+    let pid = child.id().expect("the child is running").to_string();
+    let sent = std::process::Command::new("kill")
+        .args(["-TERM", &pid])
+        .status()
+        .expect("could not run kill");
+    assert!(sent.success(), "kill -TERM {pid} failed");
+
+    // InfluxDB is unreachable in this config, so the drain runs into its
+    // default bound before the process returns; allow that plus slack.
+    // wait_with_output reads the pipes while it waits, so a chatty shutdown
+    // cannot fill them and block the process it is waiting for.
+    let out = tokio::time::timeout(Duration::from_secs(20), child.wait_with_output())
+        .await
+        .expect("the binary did not exit within 20 s of SIGTERM")
+        .expect("wait failed");
+    assert!(
+        out.status.success(),
+        "exited with {} after SIGTERM, expected 0.\nstdout:\n{}\nstderr:\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+}
