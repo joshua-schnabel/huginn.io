@@ -692,7 +692,8 @@ mod tests {
         for _ in 0..3 {
             hub.publish(ProbeEvent::ProbeCompleted(fixed_result(true)));
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        // No wait needed: a broadcast receiver still gets every message sent
+        // before the last sender was dropped, and only then sees `Closed`.
         drop(hub);
 
         tokio::time::timeout(Duration::from_secs(2), handle)
@@ -741,11 +742,27 @@ mod tests {
         (queue, shutdown_tx)
     }
 
+    /// Polls the mock until it has seen `n` requests, for at most five seconds.
+    /// `verify()` afterwards still fails on a request too many.
+    async fn wait_for_posts(server: &MockServer, n: usize) {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let seen = server.received_requests().await.map_or(0, |r| r.len());
+            if seen >= n {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "{seen} of {n} POSTs within 5 s"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
     /// 10 events → exactly 1 POST (batch flushed on count)
     #[tokio::test]
     async fn batch_writer_flushes_on_count() {
         use huginn_core::event::{EventHub, ProbeEvent};
-        use std::time::Duration;
 
         let server = MockServer::start().await;
         Mock::given(method("POST"))
@@ -765,8 +782,7 @@ mod tests {
             hub.publish(ProbeEvent::ProbeCompleted(fixed_result(true)));
         }
 
-        tokio::time::sleep(Duration::from_millis(200)).await;
-
+        wait_for_posts(&server, 1).await;
         drop(hub);
         server.verify().await;
     }
@@ -775,7 +791,6 @@ mod tests {
     #[tokio::test]
     async fn batch_writer_flushes_on_timeout() {
         use huginn_core::event::{EventHub, ProbeEvent};
-        use std::time::Duration;
 
         let server = MockServer::start().await;
         Mock::given(method("POST"))
@@ -796,8 +811,7 @@ mod tests {
             hub.publish(ProbeEvent::ProbeCompleted(fixed_result(true)));
         }
 
-        tokio::time::sleep(Duration::from_millis(300)).await;
-
+        wait_for_posts(&server, 1).await;
         drop(hub);
         server.verify().await;
     }
