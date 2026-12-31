@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The watchdog no longer stops on a suppression file without a dated entry.** It took the expiry dates out with a second `grep`, which answers 1 on empty input, and under pipefail that ended the run red on the best state there is: nothing left that expires. `sed` takes the date out now. Both files carry dated entries today, so it had not shown yet.
 - **Reopening the changelog after a release keeps an entry's paragraphs apart.** `reopen-changelog.sh` dropped every blank line while it moved entries that landed under the released heading, so an entry with a second, indented paragraph came back as one paragraph. A blank line before an indented line now stays.
 
+### Security
+
+- **A user name or password in a URL is no longer shown.** `influx.url` and an HTTP probe's target are used as written, but the log, the debug UI, the Prometheus `target` label and the InfluxDB tag now show `***@host`, error texts no longer repeat the URL, and the start warns about it. A probe whose target carries credentials therefore reports a different `target` label value than before.
+- **InfluxDB's answer to a failed write is escaped and cut short before it is logged.** The body went into the log and the error unchanged, so a line break in it could forge a log line and an escape sequence could drive the reader's terminal — the hole F-01 closed for probe results. It is now escaped like those and limited to 512 characters.
+
 ## [1.1.11] - 2026-12-23
 
 ### Fixed
