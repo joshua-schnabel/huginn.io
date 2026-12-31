@@ -25,7 +25,9 @@ one people act on rather than one they switch off. `.trivyignore.yaml` holds
 the few exceptions, each with an expiry and a reachability argument.
 
 **Residual.** Unfixable today means blocking tomorrow: when Debian ships fixes,
-the gate starts failing until the image is rebuilt. That is intended, and it
+the gate starts failing until the image is rebuilt. Dependabot moves the
+digest weekly; `security-updates.yml` moves it within 12 hours for a critical
+finding, the one case it can act on since GCR records no tag push time. That is intended, and it
 makes image currency an operational duty. Since 2026-12 it fails the release
 into `main` and not every pull request into `dev`, which blocks only what a
 change adds — otherwise the base-image bump that fixes it would wait behind it

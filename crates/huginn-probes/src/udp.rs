@@ -171,12 +171,20 @@ mod tests {
     }
 
     /// An IPv6 target must work — the probe has to bind an IPv6 local socket to
-    /// connect to it. Skipped where IPv6 loopback isn't available.
+    /// connect to it. Skipped on a developer machine without IPv6 loopback, but
+    /// never in CI: a test that returns early there counts as passed and checks
+    /// nothing, so the runner's missing IPv6 would hide a broken probe.
     #[tokio::test]
     async fn succeeds_on_ipv6_target() {
         let server = match UdpSocket::bind("[::1]:0").await {
             Ok(s) => s,
-            Err(_) => return, // no IPv6 loopback in this environment — nothing to test
+            Err(e) if std::env::var_os("CI").is_some() => {
+                panic!("CI must have IPv6 loopback for this test: {e}")
+            }
+            Err(e) => {
+                eprintln!("skipped: no IPv6 loopback here ({e})");
+                return;
+            }
         };
         let addr = server.local_addr().unwrap();
         tokio::spawn(async move {

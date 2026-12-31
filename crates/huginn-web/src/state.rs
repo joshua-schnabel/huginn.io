@@ -75,6 +75,26 @@ mod tests {
         ProbeResult::success(name, "http", "https://example.com", 5.0, Some(200))
     }
 
+    /// Polls `state.results` until `done` holds, for at most two seconds.
+    /// A fixed sleep would pass on a fast machine and fail on a loaded runner,
+    /// or wait longer than needed on both.
+    async fn wait_for_results(
+        state: &WebState,
+        done: impl Fn(&std::collections::HashMap<String, ProbeResult>) -> bool,
+    ) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            if done(&*state.results.read().await) {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the event loop did not store the results within 2 s"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
     #[tokio::test]
     async fn event_loop_inserts_result_on_probe_completed() {
         let hub = Arc::new(EventHub::new(16));
@@ -82,7 +102,7 @@ mod tests {
         Arc::clone(&state).start_event_loop(Arc::clone(&hub));
 
         hub.publish(ProbeEvent::ProbeCompleted(result("web")));
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        wait_for_results(&state, |r| r.contains_key("web")).await;
 
         let guard = state.results.read().await;
         assert!(guard.contains_key("web"), "result not stored");
@@ -102,7 +122,10 @@ mod tests {
 
         hub.publish(ProbeEvent::ProbeCompleted(r1));
         hub.publish(ProbeEvent::ProbeCompleted(r2));
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        wait_for_results(&state, |r| {
+            r.get("db").is_some_and(|p| p.response_ms == 99.0)
+        })
+        .await;
 
         let guard = state.results.read().await;
         assert_eq!(guard.len(), 1, "should only keep one entry per probe");

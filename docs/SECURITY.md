@@ -10,6 +10,10 @@ Include what you need to make the case reproducible: affected version or commit,
 configuration, and the observed behaviour. You can expect an acknowledgement
 within a few days.
 
+Until a release contains the fix, a confirmed critical or high finding stays
+in the private advisory: it is not named in a commit, a pull request or an
+issue, by the maintainer or by an agent working on this repository.
+
 This file lives at a path GitHub recognises, which is what makes the
 "Report a vulnerability" button appear. The security *practices* — secret
 handling, container hardening, the scanning pipeline — are documented in

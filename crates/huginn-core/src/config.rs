@@ -582,8 +582,38 @@ impl AppConfig {
         // on the normalised names, or two names that differ only in a control
         // character would pass it and then collide everywhere downstream.
         warnings.extend(cfg.escape_control_chars_in_names());
+        warnings.extend(cfg.credentials_in_urls());
         cfg.validate()?;
         Ok((cfg, warnings))
+    }
+
+    /// A warning for each URL that carries a user name or password.
+    ///
+    /// Such a URL still works: refusing it would break a configuration that
+    /// loads today (`docs/versioning.md`). It is shown masked everywhere
+    /// ([`redact_url_userinfo`](crate::types::redact_url_userinfo)), and this
+    /// says so once at startup, because a credential written into the config
+    /// file is still one more copy of it than a secret file would be.
+    fn credentials_in_urls(&self) -> Vec<String> {
+        let mut urls = vec![("influx.url".to_string(), self.influx.url.as_str())];
+        for probe in &self.probes {
+            if matches!(probe.probe_type, ProbeType::Http | ProbeType::Https) {
+                urls.push((
+                    format!("probe '{}' target", probe.name),
+                    probe.target.as_str(),
+                ));
+            }
+        }
+        urls.into_iter()
+            .filter(|(_, url)| crate::types::redact_url_userinfo(url) != *url)
+            .map(|(field, url)| {
+                format!(
+                    "{field} carries a user name or password ('{}') — it is used as written and \
+                     shown masked; keep credentials out of the config file where you can",
+                    crate::types::redact_url_userinfo(url)
+                )
+            })
+            .collect()
     }
 
     /// Override config values from environment variables (HUGINN_* / INFLUX_*).
@@ -621,9 +651,10 @@ impl AppConfig {
                 if escaped != *value {
                     // The warning carries the escaped form on purpose: printing
                     // the raw one to report it would do the very thing being
-                    // reported.
+                    // reported. Masked as well: a target may carry credentials.
+                    let shown = crate::types::redact_url_userinfo(&escaped);
                     warnings.push(format!(
-                        "probe {field} contains control characters and was rewritten to '{escaped}' \
+                        "probe {field} contains control characters and was rewritten to '{shown}' \
                          — they reach the console, the Prometheus labels and the InfluxDB tags, \
                          where a control byte drives the reader's terminal"
                     ));
@@ -743,7 +774,7 @@ impl AppConfig {
         if !(self.influx.url.starts_with("http://") || self.influx.url.starts_with("https://")) {
             return Err(HuginError::Config(format!(
                 "influx.url '{}' must be an absolute URL starting with http:// or https://",
-                self.influx.url
+                crate::types::redact_url_userinfo(&self.influx.url)
             )));
         }
         if self.influx.org.is_empty() {
@@ -1030,7 +1061,8 @@ impl ProbeConfig {
                 if !(self.target.starts_with("http://") || self.target.starts_with("https://")) {
                     return err(format!(
                         "{} target '{}' must be an absolute URL starting with http:// or https://",
-                        self.probe_type, self.target
+                        self.probe_type,
+                        crate::types::redact_url_userinfo(&self.target)
                     ));
                 }
             }
@@ -1394,6 +1426,45 @@ health:
     /// A scheme-less InfluxDB URL parses fine as a string and fails only when
     /// the first batch is written, minutes later, looking like an unreachable
     /// server.
+    #[test]
+    fn credentials_in_a_url_are_warned_about_and_never_repeated() {
+        let yaml = r#"
+influx:
+  url: "https://user:hunter2@influx.example:8086"
+  org: "o"
+  bucket: "b"
+  token_file: "/tmp/t"
+probes:
+  - name: "web"
+    type: http
+    target: "https://admin:hunter2@example.com/health"
+  - name: "plain"
+    type: http
+    target: "https://example.com/a@b"
+"#;
+        let cfg: AppConfig = serde_yaml_ng::from_str(yaml).unwrap();
+        let warnings = cfg.credentials_in_urls();
+        assert_eq!(warnings.len(), 2, "got {warnings:?}");
+        assert!(
+            warnings[0].contains("influx.url")
+                && warnings[0].contains("https://***@influx.example:8086")
+        );
+        assert!(warnings[1].contains("probe 'web' target"));
+        assert!(
+            warnings.iter().all(|w| !w.contains("hunter2")),
+            "got {warnings:?}"
+        );
+        // Still loads: refusing it would break a config that loads today.
+        assert!(cfg.validate().is_ok());
+
+        let bad: AppConfig = serde_yaml_ng::from_str(
+            "influx: {url: \"user:hunter2@influx:8086\", org: o, bucket: b, token_file: /tmp/t}",
+        )
+        .unwrap();
+        let err = bad.validate().expect_err("no scheme");
+        assert!(!err.to_string().contains("hunter2"), "got: {err}");
+    }
+
     #[test]
     fn validation_rejects_influx_url_without_a_scheme() {
         let yaml = r#"

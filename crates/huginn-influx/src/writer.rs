@@ -64,6 +64,26 @@ impl WriteError {
     }
 }
 
+/// The most of an error body that is kept; InfluxDB's own messages are far
+/// shorter, and anything longer is not a message.
+const MAX_SHOWN_BODY_CHARS: usize = 512;
+
+/// An InfluxDB response body, made safe to log and to keep in a [`WriteError`].
+///
+/// The body is whatever the server at `influx.url` sends — or a proxy in front
+/// of it. Logged raw, a line break forged a log line and an escape sequence
+/// drove the reader's terminal, the same hole F-01 closed for probe results.
+/// Escaped like those, and cut short, because a misconfigured endpoint can
+/// answer an error with a whole HTML page.
+fn shown_body(body: &str) -> String {
+    let cut: String = body.chars().take(MAX_SHOWN_BODY_CHARS).collect();
+    let mut shown = huginn_core::types::escape_control_chars(&cut);
+    if cut.len() < body.len() {
+        shown.push_str(" …(truncated)");
+    }
+    shown
+}
+
 /// Writes probe results to InfluxDB 2.x via the HTTP line-protocol API.
 pub struct InfluxWriter {
     client: reqwest::Client,
@@ -112,7 +132,9 @@ impl InfluxWriter {
             .body(lines.to_owned())
             .send()
             .await
-            .map_err(|e| WriteError::Transport(e.to_string()))?;
+            // Without the URL: it can carry credentials (`influx.url` is used as
+            // written), and this text is logged on every failed attempt.
+            .map_err(|e| WriteError::Transport(e.without_url().to_string()))?;
 
         if resp.status().is_success() {
             return Ok(());
@@ -124,7 +146,7 @@ impl InfluxWriter {
             .get(reqwest::header::RETRY_AFTER)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.trim().parse::<u64>().ok());
-        let body = resp.text().await.unwrap_or_default();
+        let body = shown_body(&resp.text().await.unwrap_or_default());
 
         // 408 and 429 are 4xx but transient: a request timeout and explicit
         // backpressure both mean "later", not "never".
@@ -574,6 +596,70 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_error_body_is_escaped_and_cut_short_before_anyone_sees_it() {
+        let server = MockServer::start().await;
+        let forged = format!(
+            "bad\r\n2026-01-01 INFO forged line\x1b[31m{}",
+            "x".repeat(2000)
+        );
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(400).set_body_string(forged))
+            .mount(&server)
+            .await;
+
+        let tf = token_file("t");
+        let cfg = huginn_core::config::InfluxConfig {
+            url: server.uri(),
+            org: "o".into(),
+            bucket: "b".into(),
+            token_file: tf.path().to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        let writer = InfluxWriter::new(&cfg).unwrap();
+        let err = writer
+            .write_lines(&to_line_protocol(&fixed_result(true)))
+            .await
+            .unwrap_err();
+        let WriteError::Client { body, .. } = &err else {
+            panic!("expected a client error, got {err:?}");
+        };
+        assert!(
+            !body.chars().any(char::is_control),
+            "control character in {body:?}"
+        );
+        assert!(
+            body.starts_with("bad\\r\\n2026-01-01 INFO forged line\\x1b[31m"),
+            "got {body:?}"
+        );
+        assert!(body.ends_with("…(truncated)"), "got {body:?}");
+        assert!(body.chars().count() < 600, "{} chars", body.chars().count());
+        assert!(!err.to_string().chars().any(char::is_control));
+    }
+
+    #[tokio::test]
+    async fn a_transport_error_does_not_repeat_the_url() {
+        // A port that was free a moment ago: the connection is refused.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let tf = token_file("t");
+        let cfg = huginn_core::config::InfluxConfig {
+            url: format!("http://user:hunter2@127.0.0.1:{port}"),
+            org: "o".into(),
+            bucket: "b".into(),
+            token_file: tf.path().to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        let writer = InfluxWriter::new(&cfg).unwrap();
+        let err = writer
+            .write_lines(&to_line_protocol(&fixed_result(true)))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, WriteError::Transport(_)), "got {err:?}");
+        assert!(!err.to_string().contains("hunter2"), "got {err}");
+    }
+
+    #[tokio::test]
     async fn writer_returns_error_on_non_2xx() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
@@ -692,7 +778,8 @@ mod tests {
         for _ in 0..3 {
             hub.publish(ProbeEvent::ProbeCompleted(fixed_result(true)));
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        // No wait needed: a broadcast receiver still gets every message sent
+        // before the last sender was dropped, and only then sees `Closed`.
         drop(hub);
 
         tokio::time::timeout(Duration::from_secs(2), handle)
@@ -741,11 +828,27 @@ mod tests {
         (queue, shutdown_tx)
     }
 
+    /// Polls the mock until it has seen `n` requests, for at most five seconds.
+    /// `verify()` afterwards still fails on a request too many.
+    async fn wait_for_posts(server: &MockServer, n: usize) {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let seen = server.received_requests().await.map_or(0, |r| r.len());
+            if seen >= n {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "{seen} of {n} POSTs within 5 s"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
     /// 10 events → exactly 1 POST (batch flushed on count)
     #[tokio::test]
     async fn batch_writer_flushes_on_count() {
         use huginn_core::event::{EventHub, ProbeEvent};
-        use std::time::Duration;
 
         let server = MockServer::start().await;
         Mock::given(method("POST"))
@@ -765,8 +868,7 @@ mod tests {
             hub.publish(ProbeEvent::ProbeCompleted(fixed_result(true)));
         }
 
-        tokio::time::sleep(Duration::from_millis(200)).await;
-
+        wait_for_posts(&server, 1).await;
         drop(hub);
         server.verify().await;
     }
@@ -775,7 +877,6 @@ mod tests {
     #[tokio::test]
     async fn batch_writer_flushes_on_timeout() {
         use huginn_core::event::{EventHub, ProbeEvent};
-        use std::time::Duration;
 
         let server = MockServer::start().await;
         Mock::given(method("POST"))
@@ -796,8 +897,7 @@ mod tests {
             hub.publish(ProbeEvent::ProbeCompleted(fixed_result(true)));
         }
 
-        tokio::time::sleep(Duration::from_millis(300)).await;
-
+        wait_for_posts(&server, 1).await;
         drop(hub);
         server.verify().await;
     }

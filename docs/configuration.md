@@ -239,6 +239,14 @@ The rest:
 - `influx.url` must be an absolute URL. Without a scheme it parses as a string
   and fails only when the first batch is written, looking like an unreachable
   server.
+- **A user name or password in a URL** — `influx.url`, or an `http`/`https`
+  probe's `target`, as in `https://user:pass@host/` — is used as written but
+  never shown: the log, the debug UI, the Prometheus `target` label and the
+  InfluxDB tag carry `https://***@host/`, and the start logs a warning. It is not
+  refused only because that would break a configuration that loads today
+  ([`versioning.md`](versioning.md)). Prefer a secret file: InfluxDB takes its
+  token from `token_file`, and a credential in the config file is one more copy
+  of it.
 - `tls_expiry_fail_days` must be ≥ 0 **and finite**. YAML accepts `.nan`, and
   `NaN < 0` is false — so a NaN threshold passed the sign check and then made
   every expiry comparison false too, reporting UP however close the certificate
