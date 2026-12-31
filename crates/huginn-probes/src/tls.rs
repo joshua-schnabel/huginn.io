@@ -89,7 +89,7 @@ pub async fn probe(cfg: &ProbeConfig, config: Arc<rustls::ClientConfig>) -> Prob
                     .with_metric(TLS_CERT_EXPIRY_DAYS, days),
             }
         }
-        Err(e) => ProbeResult::failure(&cfg.name, "tls", &cfg.target, elapsed, e.to_string()),
+        Err(e) => ProbeResult::failure(&cfg.name, "tls", &cfg.target, elapsed, e),
     }
 }
 
@@ -108,9 +108,9 @@ fn expiry_verdict(days: f64, threshold: f64) -> Option<String> {
 }
 
 /// Days until the certificate's `notAfter`, negative once expired.
-fn cert_expiry_days(der: &[u8], now: OffsetDateTime) -> anyhow::Result<f64> {
+fn cert_expiry_days(der: &[u8], now: OffsetDateTime) -> Result<f64, String> {
     let (_, cert) = x509_parser::parse_x509_certificate(der)
-        .map_err(|e| anyhow::anyhow!("could not parse certificate: {e:?}"))?;
+        .map_err(|e| format!("could not parse certificate: {e:?}"))?;
     let not_after = cert.validity().not_after.timestamp();
     Ok((not_after - now.unix_timestamp()) as f64 / 86_400.0)
 }
@@ -229,27 +229,30 @@ fn build_tls_config() -> Result<Arc<rustls::ClientConfig>, rustls::Error> {
 async fn fetch_peer_certificate(
     target: &str,
     config: Arc<rustls::ClientConfig>,
-) -> anyhow::Result<Vec<u8>> {
-    let (host, _port) = split_host_port(target)
-        .ok_or_else(|| anyhow::anyhow!("target '{target}' must be host:port"))?;
+) -> Result<Vec<u8>, String> {
+    let (host, _port) =
+        split_host_port(target).ok_or_else(|| format!("target '{target}' must be host:port"))?;
 
     // SNI. An IP literal is a valid ServerName in rustls, and a server that
     // requires SNI will simply present its default certificate — which is the
     // one an operator probing by IP is asking about.
     let server_name = rustls::pki_types::ServerName::try_from(host.to_string())
-        .map_err(|_| anyhow::anyhow!("'{host}' is not a valid TLS server name"))?;
+        .map_err(|_| format!("'{host}' is not a valid TLS server name"))?;
 
-    let tcp = tokio::net::TcpStream::connect(target).await?;
+    let tcp = tokio::net::TcpStream::connect(target)
+        .await
+        .map_err(|e| e.to_string())?;
     let stream = tokio_rustls::TlsConnector::from(config)
         .connect(server_name, tcp)
-        .await?;
+        .await
+        .map_err(|e| e.to_string())?;
 
     let (_io, session) = stream.get_ref();
     let leaf = session
         .peer_certificates()
         .and_then(|chain| chain.first())
         .ok_or_else(|| {
-            anyhow::anyhow!("TLS handshake completed but the peer presented no certificate")
+            "TLS handshake completed but the peer presented no certificate".to_string()
         })?;
     Ok(leaf.to_vec())
 }

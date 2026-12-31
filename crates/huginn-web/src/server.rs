@@ -1,7 +1,5 @@
-use std::net::IpAddr;
 use std::sync::Arc;
 
-use anyhow::Context;
 use axum::extract::State;
 use axum::response::Html;
 use axum::routing::get;
@@ -24,7 +22,7 @@ const APP_JS: &str = include_str!("../assets/app.js");
 /// updates to connected browsers via Server-Sent Events. When the metrics
 /// listener is enabled too, use [`run_server_with_state`] with a shared state
 /// instead, so both servers feed from one event loop.
-pub async fn run_server(bind: &str, port: u16, hub: Arc<EventHub>) -> anyhow::Result<()> {
+pub async fn run_server(bind: &str, port: u16, hub: Arc<EventHub>) -> crate::error::Result<()> {
     // The UI-only path has no metrics listener, so nothing ever reads these
     // counters; they exist so `WebState` has one shape rather than two.
     let state = Arc::new(WebState::new(Arc::new(
@@ -47,7 +45,7 @@ pub async fn run_server_with_state(
     bind: &str,
     port: u16,
     state: Arc<WebState>,
-) -> anyhow::Result<()> {
+) -> crate::error::Result<()> {
     let listener = bind_ui(bind, port).await?;
     serve_ui(listener, state).await
 }
@@ -59,20 +57,15 @@ pub async fn run_server_with_state(
 /// produced one logged error while the process carried on without the UI the
 /// operator had explicitly enabled — a service that is configured on, reports
 /// nothing wrong, and is not there.
-pub async fn bind_ui(bind: &str, port: u16) -> anyhow::Result<tokio::net::TcpListener> {
-    let addr: IpAddr = bind
-        .parse()
-        .with_context(|| format!("ui.bind '{bind}' is not a valid IP address"))?;
-    tokio::net::TcpListener::bind((addr, port))
-        .await
-        .with_context(|| format!("could not bind the debug UI on {bind}:{port}"))
+pub async fn bind_ui(bind: &str, port: u16) -> crate::error::Result<tokio::net::TcpListener> {
+    crate::error::bind_listener("ui.bind", "debug UI", bind, port).await
 }
 
 /// Serve the debug UI on an already-bound listener.
 pub async fn serve_ui(
     listener: tokio::net::TcpListener,
     state: Arc<WebState>,
-) -> anyhow::Result<()> {
+) -> crate::error::Result<()> {
     let app = Router::new()
         .route("/", get(handle_index))
         .route("/events", get(sse_handler))

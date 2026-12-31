@@ -19,13 +19,12 @@
 //! broken has stopped being a monitor. Backend health is what
 //! `/metrics` and the probe results are for.
 
-use std::net::IpAddr;
-
-use anyhow::Context;
 use axum::routing::get;
 use axum::Router;
 use tokio::net::TcpListener;
 use tracing::info;
+
+use crate::error::WebError;
 
 /// Bind the liveness listener, returning it before anything is served.
 ///
@@ -33,17 +32,12 @@ use tracing::info;
 /// task rather than a line in the log of a detached one. The listener is on by
 /// default, so it is the one an operator is least likely to suspect when a port
 /// is taken — failing at startup names it.
-pub async fn bind_health(bind: &str, port: u16) -> anyhow::Result<TcpListener> {
-    let addr: IpAddr = bind
-        .parse()
-        .with_context(|| format!("health bind '{bind}' is not a valid IP address"))?;
-    TcpListener::bind((addr, port))
-        .await
-        .with_context(|| format!("could not bind the health listener on {bind}:{port}"))
+pub async fn bind_health(bind: &str, port: u16) -> crate::error::Result<TcpListener> {
+    crate::error::bind_listener("health bind", "health listener", bind, port).await
 }
 
 /// Serve `/health` on an already-bound listener until the process ends.
-pub async fn serve_health(listener: TcpListener) -> anyhow::Result<()> {
+pub async fn serve_health(listener: TcpListener) -> crate::error::Result<()> {
     if let Ok(addr) = listener.local_addr() {
         info!("Health listening on http://{addr}/health");
     }
@@ -66,7 +60,7 @@ async fn handle_health() -> &'static str {
 /// bytes to loopback is most of that process's cost. It also keeps the check
 /// free of the client that the probes use, so a change there cannot alter what
 /// "healthy" means.
-pub async fn check_health(port: u16, timeout: std::time::Duration) -> anyhow::Result<()> {
+pub async fn check_health(port: u16, timeout: std::time::Duration) -> crate::error::Result<()> {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     let bind = huginn_core::config::HEALTH_BIND;
@@ -84,16 +78,26 @@ pub async fn check_health(port: u16, timeout: std::time::Duration) -> anyhow::Re
         Ok::<_, std::io::Error>(String::from_utf8_lossy(&buf[..n]).into_owned())
     })
     .await
-    .with_context(|| format!("no answer from {bind}:{port} within {timeout:?}"))?
-    .with_context(|| format!("could not reach the health listener on {bind}:{port}"))?;
+    .map_err(|_| WebError::HealthTimeout {
+        addr: format!("{bind}:{port}"),
+        timeout,
+    })?
+    .map_err(|source| WebError::HealthUnreachable {
+        addr: format!("{bind}:{port}"),
+        source,
+    })?;
 
     if result.starts_with("HTTP/1.0 200") || result.starts_with("HTTP/1.1 200") {
         return Ok(());
     }
-    anyhow::bail!(
-        "health listener on {bind}:{port} did not answer 200: {}",
-        result.lines().next().unwrap_or("<empty response>")
-    )
+    Err(WebError::HealthNotOk {
+        addr: format!("{bind}:{port}"),
+        status_line: result
+            .lines()
+            .next()
+            .unwrap_or("<empty response>")
+            .to_string(),
+    })
 }
 
 #[cfg(test)]

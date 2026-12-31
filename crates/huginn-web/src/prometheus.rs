@@ -11,10 +11,8 @@
 //! `increase()` mean what a reader expects.
 
 use std::collections::{BTreeMap, HashMap};
-use std::net::IpAddr;
 use std::sync::Arc;
 
-use anyhow::Context;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -50,7 +48,7 @@ pub async fn run_metrics_server(
     port: u16,
     state: Arc<WebState>,
     api_key: Option<String>,
-) -> anyhow::Result<()> {
+) -> crate::error::Result<()> {
     let listener = bind_metrics(bind, port).await?;
     serve_metrics(listener, state, api_key).await
 }
@@ -61,13 +59,8 @@ pub async fn run_metrics_server(
 /// main task, a taken port stops startup instead of leaving a scrape target
 /// that is configured on and silently absent — which Prometheus reports as the
 /// *monitored* host being down.
-pub async fn bind_metrics(bind: &str, port: u16) -> anyhow::Result<tokio::net::TcpListener> {
-    let addr: IpAddr = bind
-        .parse()
-        .with_context(|| format!("metrics.bind '{bind}' is not a valid IP address"))?;
-    tokio::net::TcpListener::bind((addr, port))
-        .await
-        .with_context(|| format!("could not bind the metrics listener on {bind}:{port}"))
+pub async fn bind_metrics(bind: &str, port: u16) -> crate::error::Result<tokio::net::TcpListener> {
+    crate::error::bind_listener("metrics.bind", "metrics listener", bind, port).await
 }
 
 /// Serve `/metrics` on an already-bound listener.
@@ -75,7 +68,7 @@ pub async fn serve_metrics(
     listener: tokio::net::TcpListener,
     state: Arc<WebState>,
     api_key: Option<String>,
-) -> anyhow::Result<()> {
+) -> crate::error::Result<()> {
     let authed = api_key.is_some();
     let app = Router::new()
         .route("/metrics", get(handle_prometheus))
