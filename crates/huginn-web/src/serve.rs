@@ -106,6 +106,10 @@ async fn serve_with(
         // it is one of the few places a panic is the right expression of "this
         // cannot happen" — the alternative would be an error branch no test
         // could ever reach and no reader could ever check.
+        #[expect(
+            clippy::expect_used,
+            reason = "the semaphore is never closed, so acquire_owned cannot fail"
+        )]
         let permit = Arc::clone(&permits)
             .acquire_owned()
             .await

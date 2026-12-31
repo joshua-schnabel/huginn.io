@@ -5,8 +5,10 @@
 # No workflow reads it. Everything here is public information: names, never
 # secrets. The format is specified in pipeline-template's standard/profile.md.
 
-# The commit of pipeline-template this project was last audited against.
-standard: "8c38971"
+# The commit of pipeline-template this project was last synced with and audited
+# against. A sync (standard/sync.md) moves it; DOC-10 fails when it is more than
+# 30 days behind main.
+standard: "99d0177"
 
 image:
   name: "huginn"
@@ -28,6 +30,9 @@ workspace:
   crate_prefix: "huginn"
   source_dirs: ["huginn/src", "crates"]
 
+# Each names a file in the standard's languages/ directory.
+languages: ["rust"]
+
 docs:
   pipeline: "docs/ci-cd.md"
   workflows: "docs/workflows.md"
@@ -38,10 +43,4 @@ docs:
 
 # Deliberate deviations from the standard. An audit reports these as N/A with
 # the reason instead of FAIL.
-deviations:
-  # Until the commit under `standard:` carries the new SET-07, which asks only
-  # for the narrowest token Docker Hub offers and for its reach to be written
-  # down.
-  - id: SET-07
-    reason: "Docker Hub cannot limit a personal access token to one repository; that takes an organization access token on a paid plan. The token is huginn's own, used by no other project (confirmed by the maintainer 2026-12-28), has read, write and delete, exists only in the registry environment, and docs/ci-cd.md states the remaining risk."
-    decided: "2026-12-28"
+deviations: []

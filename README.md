@@ -69,6 +69,7 @@ not need.
 
 ```bash
 docker run -d --name huginn \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
   -v ./config.yaml:/etc/huginn/config.yaml:ro \
   -v ./influx_token.txt:/run/secrets/influx_token:ro \
   jschnabel/huginn:latest
@@ -179,6 +180,7 @@ findings, reproductions and accepted risks, in
 ```bash
 cargo t-all         # every test in the workspace
 cargo lint          # clippy, warnings are errors except deprecations
+cargo lint-code     # no unwrap/expect/panic/unsafe outside tests, as CI checks it
 cargo fmt-check     # formatting, as CI checks it
 cargo audit-all     # cargo-deny: advisories, licences, bans, sources
 cargo cov-ci        # coverage gate: workspace lines, floor set by --fail-under-lines

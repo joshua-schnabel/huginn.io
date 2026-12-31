@@ -9,21 +9,24 @@ The pipeline's rationale is [`ci-cd.md`](ci-cd.md); cutting a release is
 
 | Workflow | Trigger | Purpose |
 |---|---|---|
-| `ci.yml` | every PR · push to `dev`/`main` · manual (publishes only on `dev`) | Quality gates, build-once image, publish to Docker Hub + ghcr |
+| `ci.yml` | every PR · push to `dev`/`main` · manual (publishes on `dev`, or a test image of a work branch on request) | Quality gates, build-once image, publish to Docker Hub + ghcr |
 | `security.yml` | every PR · every push · manual | ShellCheck, actionlint, Semgrep SAST |
 | `advisories.yml` | daily · manual | `cargo deny check advisories` against `dev` and `main`, pushed to or not |
 | `image-scan.yml` | daily · manual | Trivy on the published `:latest` and `:dev`, pushed to or not |
 | `watchdog.yml` | daily · manual | One issue for everything that needs the maintainer; closed when all is clear |
 | `auto-pr.yml` | push to any non-protected branch | Delete mis-named branches |
-| `dependabot-auto-merge.yml` | Dependabot PRs | Retarget security updates onto `dev`; auto-merge patch and minor bumps |
-| `lockfile-maintenance.yml` | weekly · daily · manual | Full `cargo update` against `dev`, held to the MSRV floor, as one signed PR; auto-merged after a three-day cooldown |
+| `dependabot-auto-merge.yml` | Dependabot PRs | Retarget security updates onto `dev`; auto-merge patch and minor bumps at least 48 hours old; assign the rest to the maintainer |
+| `lockfile-maintenance.yml` | weekly · manual | Full `cargo update` against `dev` to releases at least 48 hours old, held to the MSRV floor, as one signed, auto-merging PR |
+| `security-updates.yml` | every 12 hours · manual | A signed, auto-merging PR that moves only what a known vulnerability affects |
+| `security-release.yml` | from `dev-catchup.yml` · every 12 hours · manual | A patch release as soon as `dev` fixes a vulnerability the published release has |
 | `tool-pins.yml` | weekly · manual | Moves the tool pins Dependabot cannot see (`.github/tool-pins.env`) to their newest settled release, as one signed PR the maintainer merges |
 | `release.yml` | `v*.*.*` tag push · manual | GitHub Release, SBOM, test report, housekeeping PR |
-| `release-dispatch.yml` | manual, owner-only · weekly | One-click release: pick patch/minor/major; on its own, a patch when only dependencies moved |
-| `dev-catchup.yml` | hourly · manual | Start CI and Security on `dev` for a commit no push started them for |
+| `release-dispatch.yml` | manual, owner-only · weekly · from `security-release.yml` | One-click release: pick patch/minor/major; on its own, a patch when only dependencies moved |
+| `dev-catchup.yml` | hourly · manual | Start CI and Security on `dev` for a commit no push started them for; look again at an update that was too young; start `security-release.yml` |
 
 Dependency updates are configured in `.github/dependabot.yml` — one grouped PR
-per ecosystem (cargo, github-actions, docker), all targeting `dev`. That is
+of patch and minor bumps per ecosystem (two for github-actions: GitHub's own
+and everyone else's) and one PR per major, all targeting `dev`. That is
 Dependabot config, not a workflow. It covers direct crates only; the transitive
 ones are `lockfile-maintenance.yml`'s, and the tools the workflows run outside
 `uses:` are `tool-pins.yml`'s.
@@ -33,6 +36,12 @@ ones are `lockfile-maintenance.yml`'s, and the tools the workflows run outside
 **Runs on** every pull request and pushes to `dev`/`main` — **not** on tags —
 and on `workflow_dispatch`, which publishes like a push only on `dev`
 ([`dev-catchup.yml`](#dev-catchupyml--runs-the-merge-did-not-start) uses it).
+Started by hand on a `feature/`, `fix/` or `chore/` branch with `image: true`,
+it also publishes a test image to ghcr.io only, tagged
+`<version>-<branch>-<hash>` (job `branch-image`): a feature reaches `dev` only
+when it is finished, and this is how to try it out before. That job has no
+environment and only the run's own token, and the image has no provenance — it
+is not a release.
 
 That exclusion is load-bearing. The pipeline creates the release tag as its
 final act, so a `v*.*.*` trigger here meant every release built twice: the tag started
@@ -47,7 +56,9 @@ must not (they are the required checks). `needs` orders everything.
 
 1. **`check`** — `cargo fmt --check` and `cargo clippy -D warnings -W deprecated`:
    every warning fails it except a deprecation, which a dependency update can
-   bring without the code changing.
+   bring without the code changing. Then `cargo lint-code`: no `unwrap()`,
+   `expect()`, `panic!` or `unsafe` outside tests, unless an
+   `#[expect(…, reason = "…")]` at the statement argues it.
 2. **`test`** — `cargo test --all --locked` on stable **and** beta. Beta is a
    non-blocking canary (`continue-on-error`): it warns of an upcoming toolchain
    break without gating a merge.
@@ -67,9 +78,9 @@ must not (they are the required checks). `needs` orders everything.
    every pull request, the update that would fix it included — `h2` in the
    autumn of 2026, `chrono` and `url` in November held every update off `dev`
    for weeks. What is already on `dev` is reported by `advisories.yml`.
-   The blocking advisories checks — the strict one here, both runs of
-   `deny-new-advisories.sh` (here, and in `lockfile-maintenance.yml`'s
-   `recheck`) and `advisories.yml`'s — run through
+   The blocking advisories checks — the strict one here,
+   `deny-new-advisories.sh`, `advisories.yml`'s and the scan in
+   `security-updates.yml` (`scripts/security-findings.sh`) — run through
    `scripts/cargo-deny-retry.sh`: cargo-deny fetches the advisory database
    first, and that fetch hung for five minutes twice in December 2026. An
    attempt that runs past two minutes is stopped and started again, up to
@@ -298,15 +309,18 @@ It reports:
 
 - an update PR — Dependabot's, `maintenance/lockfile` or `maintenance/tool-pins`,
   from this repository,
-  not a fork — open longer than ten days, and a release PR into `main` or the
-  housekeeping PR a release opens into `dev` open longer than two;
+  not a fork — open longer than ten days, a security update from
+  `maintenance/security` open longer than one, and a release PR into `main` or
+  the housekeeping PR a release opens into `dev` open longer than two;
 - the newest push or dispatch run of `ci.yml` or `security.yml` on `dev` or
   `main` that is not green (a cancelled one was superseded and does not count);
 - the newest run of `advisories.yml`, `image-scan.yml`,
-  `lockfile-maintenance.yml`, `tool-pins.yml`, `dev-catchup.yml`, `release.yml` or
-  `release-dispatch.yml` failed, and the newest run of `lockfile-maintenance.yml`
-  in which the weekly `cargo update` ran — otherwise the green daily cooldown run
-  hides a failed Monday update or proposal;
+  `lockfile-maintenance.yml`, `tool-pins.yml`, `dev-catchup.yml`,
+  `security-updates.yml`, `security-release.yml`, `release.yml` or
+  `release-dispatch.yml` failed. None of them has two schedules any more, so the
+  newest run is the one that counts. The script also names `binary-pins.yml`
+  and `maintenance/binary-pins`, which this repository does not have; it skips
+  what is not there;
 - a workflow GitHub disabled for inactivity — it does that to schedules in a
   public repository after 60 days without activity. One disabled by hand is
   not reported;
@@ -351,8 +365,8 @@ rather than running. Open the PR yourself after the first push.
 ## `dependabot-auto-merge.yml` — Dependabot policy
 
 **Runs on** `pull_request`, but acts only when the author is `dependabot[bot]`.
-Two things in one job on purpose: they act on the same event and the second
-depends on what the first did, so separate workflows would race.
+Three things in one job on purpose: they act on the same event and each
+depends on what the one before did, so separate workflows would race.
 
 ### 1. Retarget a security update onto `dev`
 
@@ -386,7 +400,13 @@ the step that token.
 ### 2. Auto-merge, once the PR is on the right branch
 
 - **Patch and minor** get `gh pr merge --auto --squash`; the merge completes once
-  the required checks are green — for **cargo and docker** only.
+  the required checks are green — for **cargo and docker**, and for actions as
+  below.
+- **Crates** also have to be at least 48 hours old, every one the PR adds to
+  `Cargo.lock`, by the date in the crates.io index. Dependabot's `cooldown`
+  covers only the version it picks, not the ones Cargo then locks
+  (dependabot-core#16428). A PR that is too young is looked at again 48 hours
+  later, through `dev-catchup.yml`.
 - **Docker bumps are classified from the Dockerfile's diff**, not by
   `fetch-metadata`, which reports `null` or `semver-major` when `FROM` carries a
   tag and a digest — #132 sat green for 26 days that way. Same image and only
@@ -397,25 +417,47 @@ the step that token.
   SHA-256 digest, the same optional stage name and no flags. Auto-merge is
   requested only for the commit that triggered the check.
 - **GitHub's own actions** (`actions/*`, `github/*`) are auto-merged like crates,
-  when every name in `fetch-metadata`'s `dependency-names` is one of them.
-  `dependabot.yml` groups them apart from the rest, monthly. Decided on
-  2026-12-17: their publisher is the platform that already holds every secret.
+  when every name in `fetch-metadata`'s `dependency-names` is one of them: 48
+  hours old, or at once for a critical fix. `dependabot.yml` groups them apart
+  from the rest, monthly. Decided on 2026-12-17: their publisher is the platform
+  that already holds every secret.
 - **Third-party GitHub Actions** updates are never auto-merged, whatever their size. An
   action runs inside the jobs that hold credentials (`push` and `publish` with
   `DOCKERHUB_TOKEN`; `tag`, `prepare-dev` and `release-dispatch` with the release
-  app's key; `lockfile-maintenance`'s `propose` and `enable` with the maintenance app's); a
+  app's key, also when `security-release.yml` calls it; the `propose` jobs of
+  `lockfile-maintenance`, `security-updates` and `tool-pins` with the maintenance app's); a
   crate or a base image never does. SHA pinning is no defence against a malicious *new*
   release, since Dependabot proposes its SHA, and the cooldown only delays it —
   and what such code does in a job is on record: in March 2025 a compromised
   tj-actions/changed-files dumped every secret of the jobs that ran it into the
-  log. Recognised by the branch prefix `dependabot/github_actions/`.
-- **Major** bumps are left for review. Because Dependabot groups per ecosystem, a
-  group containing a major waits as a whole — you review exactly when a breaking
-  bump is present.
+  log. Recognised by the branch prefix `dependabot/github_actions/`. The one
+  exception is a patch or minor that fixes a known vulnerability, queued once
+  it is 48 hours old.
+- **`scripts/action-update.sh`** decides both action cases, from the diff and
+  GitHub's API: the Advisory Database lists something for the old version and
+  nothing for the new one, the release's tag points at the proposed SHA, and
+  nothing but `uses:` lines changed. A tag that is not part of an immutable
+  release can be moved, so for a third party the 48 hours then also count from
+  the PR. The script is read from the base commit, so a PR cannot bring its own.
+  An action that was too young is looked at again like a crate, but
+  `dev-catchup.yml` starts the PR's CI again first: with every check green `gh`
+  would merge directly, and GitHub refuses `GITHUB_TOKEN` a direct merge that
+  changes a workflow.
+- **Major** bumps are left for review. Each gets a PR of its own, so it does not
+  hold back the patch and minor updates of its ecosystem.
 - A **just-retargeted** PR is deliberately *not* queued in the same run. The
   guard is `base.ref == 'dev'`, which the event payload still reports as `main`
   at that point; the run that follows the recreate picks it up normally. Seeing
   the rebuilt diff before it merges is the point.
+
+### 3. Assign what is left
+
+A PR that was not queued is assigned to the maintainer, with a comment that
+says why: an action update that needs a decision, a major, a security update
+younger than 48 hours, or a run that failed. GitHub notifies an assignee. A
+routine crate bump or an action that is only too young is not assigned. Only
+the newest run of a PR counts, and its first step takes back an auto-merge
+enabled for an earlier commit.
 
 **Gotchas**
 
@@ -436,15 +478,15 @@ the step that token.
 
 ## `lockfile-maintenance.yml` — the weekly `cargo update`
 
-**Runs** Mondays on a schedule (`update`), daily on a second one (`cooldown`),
-and manually with a choice of the two — from `main` only, because its
-environment allows nothing else. Two jobs make the proposal: **`update`** checks out `dev`,
-installs the toolchain and runs `cargo update`, with no environment and a
+**Runs** Mondays and by hand — from `main` only, because its environment allows
+nothing else. Two jobs: **`cargo update`** checks out `dev`, installs the
+toolchain and runs `scripts/update-lockfile.sh`, with no environment and a
 read-only token, and hands `Cargo.lock` and the update log on as an artefact;
-**`propose`**, only when the lockfile changed, takes the `maintenance`
-environment and opens one PR into `dev` from `maintenance/lockfile`, or
-refreshes the one already open. `propose` has no checkout and no toolchain, so
-nothing the toolchain action ran shares a machine with the app's key.
+**`Open or refresh the PR into dev`**, only when the lockfile changed, takes the
+`maintenance` environment and opens one PR into `dev` from
+`maintenance/lockfile`, or refreshes the one already open. The second job has
+no checkout and no toolchain, so nothing the toolchain action ran shares a
+machine with the app's key.
 
 It exists for what Dependabot does not reach. Dependabot's cargo updates cover
 direct dependencies only, by decision (`dependabot.yml`, #33/#36), and its
@@ -454,49 +496,45 @@ four in crates Dependabot never proposes, five it could not see at all. A full
 `cargo update` reaches the whole graph, and Cargo resolves it as one — #33's
 inconsistent lockfile came from Dependabot's updater, not from Cargo.
 
-1. **Resolve, held to the floor.** `cargo update` with
-   `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback`: each crate goes to its
-   newest release that still builds on `rust-version`. Without it the job would
-   lift something above the floor every week and `Source · MSRV` would fail on
-   it every week. A crate held back appears in the list as
-   `(available: …, requires Rust …)` — that is the signal to consider raising
-   the floor.
-2. **Mint a token** from the GitHub App, in `propose`, with `contents` and
-   `pull-requests` write on this repository and nothing else. It lives an hour.
-3. **Commit through the Git database API** — blob, tree, commit with `dev` as
+1. **Resolve, 48 hours behind and held to the floor.** Cargo passes over
+   releases younger than 48 hours, and with
+   `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback` each crate goes to its
+   newest release that still builds on `rust-version`. Without the fallback the
+   job would lift something above the floor every week and `Source · MSRV`
+   would fail on it every week. `scripts/update-lockfile.sh` leaves out a
+   locked crate that is younger than 48 hours, because Cargo would otherwise
+   downgrade it, and the PR lists every crate the floor held back — the signal
+   to consider raising the floor.
+2. **Mint a token** from the GitHub App, with `contents` and `pull-requests`
+   write on this repository and nothing else. It lives an hour.
+3. **Check what it signs.** The commit is made only on top of the current
+   `dev`; if `dev` moved in the meantime the run fails, and the next one tries
+   again. `Cargo.lock` is parsed as TOML, and every source must be crates.io.
+4. **Commit through the Git database API** — blob, tree, commit with `dev` as
    parent, then the branch, in one ref update. Through the API because both
    rulesets require signatures and GitHub signs a commit an app creates there;
    a `git push` would be unsigned. The job reads `verification.verified` back
    and **fails** if it is not `true`, because an unsigned commit opens a PR
    whose checks all pass and whose merge stays blocked with nothing failing.
-4. **Open or refresh the PR**, with the update list as its body. Not draft. If
-   auto-merge was enabled on the previous commit, it is **disabled before the
-   branch moves**, so the new commit waits its own three days.
-
-Three more make the merge, daily:
-
-5. **`due`** — read-only: is there an open proposal without auto-merge whose
-   commit is at least three days old?
-6. **`recheck`** — no environment, read-only token: `scripts/deny-new-advisories.sh`
-   against the current `dev`, with yanked crates as errors. The gates ran when
-   the commit was made; what three days can change is an advisory against a new
-   release, or a release yanked — which is what the wait is for.
-7. **`enable`** — `maintenance` environment: auto-merge with the app's token,
-   `--match-head-commit` the commit `due` found. The merge GitHub performs later
-   is then the app's and starts CI on `dev`.
+5. **Open or refresh the PR**, with the update list as its body, and enable
+   auto-merge for exactly that commit. GitHub still waits for every required
+   check, and the merge is the app's, so it starts CI on `dev`.
 
 **Gotchas**
 
-- **Auto-merged after a cooldown.** Dependabot's `cooldown` holds a fresh release
-  back for days; `cargo update` has none, so the wait comes after the proposal
-  instead of before it. Until 2026-12 the PR waited for a human, and sat for
-  weeks — and with it the transitive fixes it exists for. None of the gates
-  recognises a malicious crate that compiles; the wait is the defence, as it
-  is for Dependabot's updates.
+- **Auto-merged at once, because Cargo already waited.** None of the gates
+  recognises a malicious crate that compiles; the 48 hours are the defence, as
+  they are for Dependabot's updates. Until Cargo could hold back young releases
+  itself, the PR waited three days after it was opened, with a daily job that
+  looked at its age; before that it waited for a human and sat for weeks.
+- A PR that stays red is rebuilt the next Monday, and the watchdog reports one
+  that stays open.
 - The token comes from the `maintenance` **environment**, which only `main` may
   use. Scheduled runs always start from the default branch, so that costs
   nothing — but it means the workflow does nothing until it has been released,
-  and a manual run must be started on `main`.
+  and a manual run must be started on `main`. *Re-run failed jobs* reuses the
+  old base commit and fails; start a new run instead. The same holds for
+  `security-updates.yml` and `tool-pins.yml`.
 - With `GITHUB_TOKEN` instead, the PR would run no checks at all: events it
   creates start no workflow. That is the whole reason for the app.
 - `maintenance/lockfile` is in `auto-pr.yml`'s `branches-ignore`. Without that
@@ -506,6 +544,46 @@ Three more make the merge, daily:
   update. It is this job's alone; do not push to it by hand.
 - `cargo update` resolves and writes the lockfile; it compiles nothing and runs
   no build script, so no crate's code runs in the job that holds the token.
+
+## `security-updates.yml` — repairing what a scan reports
+
+Every 12 hours, and by hand from `main`, it checks `dev`: `Cargo.lock` against
+RustSec, the `:dev` image against Trivy's fixable critical and high findings.
+Suppressed findings do not count. If a fixed release exists,
+`scripts/security-update.sh` moves only the affected crates, or the base image
+to the rebuilt digest of the same tag, and nothing else. The PR comes from
+`maintenance/security`, is signed like the lockfile's and merges by itself.
+
+- **A fix waits 48 hours, a critical one does not.** Critical is what Trivy or
+  the GitHub Advisory Database calls critical. An unknown severity counts as not
+  critical; a lookup that fails, fails the run.
+- **A fresh release is the second choice.** Also for a critical finding, a
+  release older than 48 hours is taken if it fixes it.
+- **What it cannot fix it leaves:** no release yet, or one that needs a change
+  in `Cargo.toml` or a newer Rust. The daily scans stay red then, and the
+  watchdog reports them.
+- The base image is found by the tag in front of the digest in the
+  `Dockerfile`, which is why Distroless is pinned as `latest@sha256:…`. GCR
+  reports no tag push time, so only a critical finding moves that pin by
+  itself; anything else is the maintainer's, through Dependabot.
+- The job that scans and resolves has no key; the job that signs compares the
+  `Dockerfile`, `Cargo.lock` and `binary-pins.env` with `dev` first and refuses
+  anything but another digest of the same image tag and crates from crates.io.
+  `binary-pins.env` is empty here: the image downloads no program.
+
+## `security-release.yml` — not waiting for Friday
+
+Compares the published release with `dev` (`scripts/security-release-due.sh`).
+If `dev` no longer has a finding the release still has, it calls
+`release-dispatch.yml` for a patch release, with the same rules and gates as the
+weekly one. `dev-catchup.yml` starts it within the hour once a `dev` commit with
+changed dependencies is green; it also runs every 12 hours on its own.
+
+**A finished feature on `dev` that is not released yet holds it.** The run then
+fails and the watchdog reports it: releasing is the maintainer's decision. There
+is no way around `dev` on purpose — `main` changes only through it — which is
+why a feature stays on its branch until it is finished. A test image of that
+branch is one manual `ci.yml` run away (`image: true`).
 
 ## `tool-pins.yml` — the tools Dependabot cannot see
 
@@ -518,7 +596,7 @@ the job on a missing or malformed value.
 
 - **`look`** checks out `dev` without a credential and runs
   `scripts/tool-pins.sh update`: `cargo-llvm-cov` and actionlint move to their
-  newest stable release that has been out for a week, Semgrep to the version
+  newest stable release that has been out for 48 hours, Semgrep to the version
   its `latest` tag points to. Images get the digest of their multi-arch index.
   No environment; the token reads this repository and public release lists.
 - **`propose`** takes the `maintenance` environment, commits the file through
@@ -632,11 +710,14 @@ it checks `dev` out — but its job takes the `release` environment, which admit
   `scripts/push-signed.sh`, so GitHub signs it as the app. Without the app the
   job fails before anything is pushed.
 
-- **On the schedule**, the owner check is skipped — a schedule runs `main`'s
-  copy of the file, which only a reviewed merge changes — and
+- **On the schedule, or when `security-release.yml` calls it**, the owner
+  check is skipped — both run `main`'s copy of the file, which only a reviewed
+  merge changes. Anyone who may start `security-release.yml`, `dev-catchup.yml`
+  included, can therefore start such a release; it is still only the patch the
+  checks below allow. Then
   `scripts/auto-release-check.sh` decides first, before any token is minted.
-  It releases a patch only when, since the newest tag, `Cargo.lock` or the
-  Dockerfile's `FROM` lines changed and every other changed file is on an
+  It releases a patch only when, since the newest tag, `Cargo.lock`, the
+  Dockerfile's `FROM` lines or `binary-pins.env` changed and every other changed file is on an
   allowlist that ships nothing (changelog, docs, Markdown, `.github/`,
   `.claude/`, `scripts/`; renames count as delete plus add); no release PR
   into `main` is open and `main` is the newest tag's commit; and the newest push or dispatch run of `ci.yml` and
@@ -663,12 +744,22 @@ them like a push would.
   to read; restarting it every hour would only hide it.
 - **A commit younger than 15 minutes is left alone**, so a push run that GitHub
   has not listed yet is not doubled. The next hour picks it up.
-- **What its token can do:** `actions: write` and `contents: read`. The job runs
-  `gh` and nothing from the repository, no third-party action. In `ci.yml` a
-  dispatch publishes only on `dev`; on any other ref it runs the gates alone, and
-  `tag` never runs on a dispatch.
+- **What its token can do:** `actions: write`, `contents: read` and
+  `pull-requests: read`. The job runs `gh` and nothing from the repository, no
+  third-party action. In `ci.yml` a dispatch publishes only on `dev`; on any
+  other ref it runs the gates alone unless `image: true` asks for a test image
+  of a work branch, and `tag` never runs on a dispatch.
 - **The schedule runs from `main`'s copy** of the file, like every scheduled
   workflow, so it took effect with the first release that contained it.
+
+Two more steps, in the same job and with the same token:
+
+- **Look again at updates that were too young.** Nothing on GitHub happens when
+  a release turns 48 hours old, so an open Dependabot PR that
+  `dependabot-auto-merge.yml` passed over for its age is re-run once it is due.
+  For an action update the PR's CI is started again first.
+- **Start `security-release.yml`** for a green `dev` head whose dependencies
+  differ from `main`, once per commit.
 
 ## Related
 
